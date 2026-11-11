@@ -307,7 +307,6 @@ int main(void)
      // Sensor que baja (PA0, linea 0): FLANCO DE BAJADA
      EXTI->RTSR &= ~ (EXTI_RTSR_TR0); // Deshabilitar flanco de subida en la linea 0
      EXTI->FTSR |= (EXTI_FTSR_TR0); // Habilitar flanco de bajada en la linea 0
-
      EXTI->PR = (EXTI_PR_PR3 | EXTI_PR_PR0); // Limpiar banderas pendientes antes de habilitar
 
      NVIC_EnableIRQ(EXTI3_IRQn); // Habilitar la interrupcion EXTI3 en el NVIC
