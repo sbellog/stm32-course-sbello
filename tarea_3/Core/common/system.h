@@ -1,0 +1,11 @@
+/*
+ * system.h
+ * FUNCIONES GENERALES DEL SISTEMA: EL RELOJ Y QUE HACER CUANDO ALGO FALLA.
+ */
+#ifndef SYSTEM_H
+#define SYSTEM_H
+
+void SystemClock_Config(void);  /* CONFIGURA EL RELOJ DEL MICRO */
+void Error_Handler(void);       /* SE LLAMA SI ALGO FALLA: APAGA LAS INTERRUPCIONES Y SE QUEDA QUIETO */
+
+#endif
