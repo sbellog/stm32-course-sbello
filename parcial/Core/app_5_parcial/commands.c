@@ -27,7 +27,7 @@
    adc                        ultima lectura que dejo el DMA (last_x, last_y)
    adc rate HZ                TIM2_ARR = 100 MHz / HZ - 1 (100..100000 Hz)
    adc captura                pide al callback del DMA llenar 512 + 512 muestras
-   adc datos                  imprime las 512 parejas i;x;y
+   adc datos                  imprime las 512 parejas "x y" (separadas por espacio)
    stream on|off              STATE_STREAM manda una linea cada 200 ms
    motor N (-100..100)        TIM1_CCR2 / TIM1_CCR3 = N% de 5000
    motor stop                 TIM1_CCR2 = TIM1_CCR3 = 0
@@ -158,7 +158,7 @@ static void cmd_help(void)                                  /* IMPRIME LA LISTA 
     serial_send(" adc                   LECTURA ACTUAL DE LOS 2 CANALES\r\n"); /* UNA LINEA DE LA LISTA */
     serial_send(" adc rate HZ           FRECUENCIA DE MUESTREO (100..100000)\r\n"); /* UNA LINEA DE LA LISTA */
     serial_send(" adc captura           CAPTURA 512 MUESTRAS POR CANAL\r\n"); /* UNA LINEA DE LA LISTA */
-    serial_send(" adc datos             IMPRIME LA ULTIMA CAPTURA (i;x;y)\r\n"); /* UNA LINEA DE LA LISTA */
+    serial_send(" adc datos             IMPRIME LA ULTIMA CAPTURA (x y)  \r\n"); /* UNA LINEA DE LA LISTA */
     serial_send(" stream on|off         ENVIO CONTINUO DE LA LECTURA ADC\r\n"); /* UNA LINEA DE LA LISTA */
     serial_send(" motor N               VELOCIDAD -100..100 (SIGNO = SENTIDO)\r\n"); /* UNA LINEA DE LA LISTA */
     serial_send(" motor stop            DETIENE EL MOTOR\r\n"); /* UNA LINEA DE LA LISTA */
@@ -353,17 +353,17 @@ static void cmd_adc(const cmd_t *cmd)                       /* COMANDOS DEL ADC 
     }
 }
 
-/* IMPRIME LA CAPTURA COMO i;x;y (SE PUEDE PEGAR EN EXCEL) */
+/* IMPRIME LA CAPTURA COMO "x y" SEPARADOS POR ESPACIO (LA GRAFICA DE COOLTERM LOS LEE) */
 /* ---------------------------------------------------------------------------
  * cmd_print_adc_data()
  * QUE HACE : Imprime las 512 parejas de la ultima captura.
- * COMO     : Una linea i;x;y por muestra (se puede pegar en Excel), con encabezado
- *            y marca de fin.
+ * COMO     : Una linea "x y" por muestra, separados por un espacio (la grafica
+ *            de CoolTerm lee cada columna como una serie), con encabezado y FIN.
  * LA LLAMA : cmd_adc() con adc datos.
  * --------------------------------------------------------------------------- */
 static void cmd_print_adc_data(void)                        /* IMPRIME LAS 512 MUESTRAS */
 {
-    char msg[40];                                           /* UNA LINEA i;x;y */
+    char msg[40];                                           /* UNA LINEA "x y" */
     const uint16_t *cx = joystick_capture_x();              /* ARREGLO DE 512 DE VRX */
     const uint16_t *cy = joystick_capture_y();              /* ARREGLO DE 512 DE VRY */
 
@@ -371,16 +371,16 @@ static void cmd_print_adc_data(void)                        /* IMPRIME LAS 512 M
         serial_send("NO HAY CAPTURA. ESCRIBA PRIMERO: adc captura\r\n");   /* NUNCA SE HA HECHO UNA CAPTURA */
         return;                                             /* NO SIGO */
     }
-    (void)snprintf(msg, sizeof msg, "# FS = %lu Hz, N = %u\r\n",          /* ENCABEZADO: FRECUENCIA Y CANTIDAD */
-                   (unsigned long)joystick_get_rate(), (unsigned int)JOY_CAPTURE_SIZE);
-    serial_send(msg);                                       /* ENVIO LA RESPUESTA */
-    serial_send("i;x;y\r\n");                               /* NOMBRES DE LAS COLUMNAS */
+    serial_send("\r\nCAPTURA ADC\r\n");                   /* ENCABEZADO SIN NUMEROS (PARA QUE LA GRAFICA NO LO TOME COMO DATO) */
+    /* LA FRECUENCIA DE MUESTREO SE CONSULTA CON EL COMANDO adc */
+    /* CADA LINEA: X Y SEPARADOS POR UN ESPACIO -> DOS SERIES EN LA GRAFICA */
+    serial_send("X Y\r\n");                                 /* NOMBRES DE LAS COLUMNAS */
     for (uint32_t i = 0U; i < JOY_CAPTURE_SIZE; i++) {      /* LAS 512 PAREJAS */
-        (void)snprintf(msg, sizeof msg, "%lu;%u;%u\r\n", (unsigned long)i,
+        (void)snprintf(msg, sizeof msg, "%u %u\r\n",       /* X, ESPACIO, Y Y FIN DE LINEA */
                        (unsigned int)cx[i], (unsigned int)cy[i]);
         serial_send(msg);                                    /* UNA LINEA POR MUESTRA: 512 LINEAS A 115200 TARDAN CASI 1 s */
     }
-    serial_send("# FIN\r\n");                               /* MARCA DE FINAL */
+    serial_send("FIN\r\n");                                 /* MARCA DE FINAL */
 }
 
 /* ================= stream on | stream off ================= */
