@@ -24,6 +24,16 @@
    el bus I2C con la LCD.
  - Teclado matricial 4x4 de membrana (8 cables: 4 filas y 4 columnas). No
    necesita alimentacion: solo une una fila con una columna al oprimir.
+ - Sensor de temperatura LM35 (TO-92), alimentado con 5 V, 10 mV por grado.
+   Condensador de 100 nF entre +5 V y GND pegado al sensor.
+   Patas con la cara plana al frente: +5 V, salida, GND.
+ - Modulo sensor de llama (comparador LM393 con potenciometro), alimentado
+   con 3.3 V. Su salida DO vale 0 cuando ve fuego.
+ - Buzzer activo de 5 V manejado con un transistor 2N2222: base a PA8 con
+   1 kohm, emisor a GND, buzzer entre +5 V y el colector, y un diodo en
+   paralelo con el buzzer (raya hacia +5 V).
+ - LEDs indicadores con 220 ohm cada uno: rojo de incendio, azul de lluvia y
+   un LED RGB de catodo comun para la clave (pata larga a GND).
  - LED verde LD2 de la tarjeta (heartbeat).
  - Todas las tierras van unidas.
 
@@ -39,6 +49,14 @@
    PB14 <- columna 2 del teclado (pin 6)   (entrada con pull-up, CN10 pin 28)
    PB15 <- columna 3 del teclado (pin 7)   (entrada con pull-up, CN10 pin 26)
    PB1  <- columna 4 del teclado (pin 8)   (entrada con pull-up, CN10 pin 24)
+   PA0  <- salida del LM35                 (ADC1 canal 0, analogico)
+   PB5  <- DO del sensor de llama          (interrupcion externa EXTI9_5, CN10 pin 29)
+   PA8  -> base del 2N2222 del buzzer      (salida digital, con 1 kohm)
+   PC10 -> LED rojo de incendio            (salida digital)
+   PC11 -> LED azul de lluvia              (salida digital)
+   PC6  -> rojo del LED RGB                (salida digital)
+   PC7  -> verde del LED RGB               (salida digital)
+   PC8  -> azul del LED RGB                (salida digital)
    PA2  -> TX de la USART2 hacia el ST-LINK (funcion alterna AF07)
    PA3  <- RX de la USART2 desde el ST-LINK (funcion alterna AF07)
    PA5  -> LED verde LD2                   (salida digital)
@@ -47,6 +65,9 @@
 
    TIM10 (16 bits): heartbeat. Interrupcion cada 250 ms para cambiar el LD2.
    TIM9  (16 bits): barrido del teclado. Interrupcion cada 2 ms.
+   TIM11 (16 bits): ritmo del buzzer y del LED de incendio. Cada 250 ms.
+   TIM2  (32 bits): dispara el ADC 100 veces por segundo (senal TRGO, sin
+                    interrupcion). El DMA2 guarda las muestras del LM35.
    SysTick (1 ms) : base de tiempo de la HAL (HAL_GetTick) para los tiempos
                     de la maquina de estados (por ejemplo, cuanto dura un
                     mensaje en la pantalla).
@@ -59,9 +80,9 @@
      Core/Src     : main.c, vectores de interrupcion (stm32f4xx_it.c) y
                     arranque del micro.
      common/      : un archivo por periferico (i2c_bus, lcd, rtc, keypad,
-                    serial, heartbeat, system). Aqui esta el COMO se maneja
+                    lm35, sensors, alarm, leds, serial, heartbeat, system). Aqui esta el COMO se maneja
                     cada modulo.
-     app_0_scan ... app_3_teclado: etapas de prueba. Cada una tiene su app.c
+     app_0_scan ... app_5_llama: etapas de prueba. Cada una tiene su app.c
                     y se escoge cual se compila con la variable APP en CMake.
  - Las interrupciones solo levantan banderas. La maquina de estados (FSM) de
    cada app.c las convierte en eventos con get_next_event() y hace el trabajo
@@ -69,13 +90,15 @@
 
  ESTE MAIN ES EL MISMO PARA TODAS LAS ETAPAS DE PRUEBA.
  LO QUE CAMBIA ES EL app.c QUE SE COMPILA, Y ESO SE ESCOGE CON LA VARIABLE
- APP EN CMAKE (.vscode/settings.json): scan, lcd, rtc O teclado.
+ APP EN CMAKE (.vscode/settings.json): scan, lcd, rtc, teclado, temperatura
+ O llama.
  ==============================================================================
 */
 #include "stm32f4xx_hal.h"
 #include "system.h"
 #include "heartbeat.h"
 #include "keypad.h"
+#include "alarm.h"
 #include "app.h"
 
 /* ---------------------------------------------------------------------------
@@ -105,7 +128,8 @@ int main(void)                                               /* PUNTO DE ENTRADA
  * HAL_TIM_PeriodElapsedCallback()
  * QUE HACE : Atiende el desborde de cualquier timer con interrupcion.
  * COMO     : Revisa htim->Instance: si es el TIM10 cambia el LED; si es el TIM9
- *            avisa que toca leer la siguiente fila del teclado.
+ *            avisa que toca leer la siguiente fila del teclado; si es el TIM11
+ *            avisa que toca cambiar el buzzer.
  * LA LLAMA : La HAL, desde HAL_TIM_IRQHandler (vectores del TIM10 y del TIM9).
  * --------------------------------------------------------------------------- */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)  /* LA LLAMA HAL_TIM_IRQHandler CUANDO UIF = 1 EN EL TIMx_SR DE CUALQUIER TIMER CON UIE = 1 */
@@ -115,5 +139,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)  /* LA LLAMA HAL_TIM
     }
     else if (htim->Instance == TIM9) {                       /* ES EL TIM9 (EL DEL TECLADO)? */
         keypad_tick_elapsed();                               /* SOLO LEVANTO LA BANDERA: EL BARRIDO LO HACE LA FSM */
+    }
+    else if (htim->Instance == TIM11) {                      /* ES EL TIM11 (EL RITMO DEL BUZZER)? */
+        alarm_tick_elapsed();                                /* SOLO LEVANTO LA BANDERA: EL PARPADEO LO HACE LA FSM */
     }
 }
