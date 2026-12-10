@@ -60,9 +60,9 @@ target_sources(${PROJECT_NAME} PRIVATE
 
 # ---- Selector de aplicacion ---------------------------------------------------
 # Un main.c fijo, varias aplicaciones: APP decide cual app.c se compila.
-# PRUEBAS UNA POR UNA: scan -> lcd -> rtc -> teclado -> temperatura -> llama (DESPUES SE AGREGAN LAS DEMAS).
+# PRUEBAS UNA POR UNA: scan -> lcd -> rtc -> teclado -> temperatura -> llama, Y EL PROGRAMA COMPLETO: casa.
 set(APP "llama" CACHE STRING "Application to build")
-set_property(CACHE APP PROPERTY STRINGS scan lcd rtc teclado temperatura llama)
+set_property(CACHE APP PROPERTY STRINGS scan lcd rtc teclado temperatura llama casa)
 
 set(APP_DIR_scan     ${CMAKE_SOURCE_DIR}/Core/app_0_scan)
 set(APP_DIR_lcd      ${CMAKE_SOURCE_DIR}/Core/app_1_lcd)
@@ -70,6 +70,7 @@ set(APP_DIR_rtc      ${CMAKE_SOURCE_DIR}/Core/app_2_rtc)
 set(APP_DIR_teclado  ${CMAKE_SOURCE_DIR}/Core/app_3_teclado)
 set(APP_DIR_temperatura ${CMAKE_SOURCE_DIR}/Core/app_4_temperatura)
 set(APP_DIR_llama    ${CMAKE_SOURCE_DIR}/Core/app_5_llama)
+set(APP_DIR_casa     ${CMAKE_SOURCE_DIR}/Core/app_9_casa)
 
 if(NOT DEFINED APP_DIR_${APP})
   message(FATAL_ERROR "Unknown APP='${APP}': there is no APP_DIR_${APP} line in CMakeLists.txt")

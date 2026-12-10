@@ -83,7 +83,8 @@
      common/      : un archivo por periferico (i2c_bus, lcd, rtc, keypad,
                     lm35, sensors, alarm, leds, serial, heartbeat, system). Aqui esta el COMO se maneja
                     cada modulo.
-     app_0_scan ... app_5_llama: etapas de prueba. Cada una tiene su app.c
+     app_0_scan ... app_5_llama: etapas de prueba de cada componente.
+     app_9_casa   : el programa completo de la casa. Cada una tiene su app.c
                     y se escoge cual se compila con la variable APP en CMake.
  - Las interrupciones solo levantan banderas. La maquina de estados (FSM) de
    cada app.c las convierte en eventos con get_next_event() y hace el trabajo
@@ -91,8 +92,8 @@
 
  ESTE MAIN ES EL MISMO PARA TODAS LAS ETAPAS DE PRUEBA.
  LO QUE CAMBIA ES EL app.c QUE SE COMPILA, Y ESO SE ESCOGE CON LA VARIABLE
- APP EN CMAKE (.vscode/settings.json): scan, lcd, rtc, teclado, temperatura
- O llama.
+ APP EN CMAKE (.vscode/settings.json): scan, lcd, rtc, teclado, temperatura,
+ llama O casa.
  ==============================================================================
 */
 #include "stm32f4xx_hal.h"
