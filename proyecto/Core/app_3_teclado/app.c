@@ -11,9 +11,19 @@
  *      - CLAVE BIEN  : "PUERTA ABIERTA" POR 3 s (MAS ADELANTE SE MUEVE EL SERVO).
  *      - CLAVE MAL   : "CLAVE INCORRECTA" Y SUMA UN INTENTO.
  *      - 3 INTENTOS  : SE ACTIVA LA ALARMA. SOLO SE APAGA CON LA CLAVE CORRECTA.
+ *   3. EL LED RGB (CATODO COMUN, PC7 = R, PC8 = G, PC6 = B) MUESTRA EL RESULTADO:
+ *      - VERDE    : CLAVE CORRECTA (DURANTE LOS 3 s DEL MENSAJE)
+ *      - AMARILLO : CLAVE INCORRECTA (DURANTE LOS 3 s DEL MENSAJE)
+ *      - MAGENTA  : ALARMA DE 3 INTENTOS (SE QUEDA HASTA PONER LA CLAVE CORRECTA)
+ *   4. CON LA ALARMA DE 3 INTENTOS (POSIBLE INTRUSO) EL BUZZER HACE "BIP-BIP...
+ *      PAUSA": DOS PITIDOS CORTOS Y 1.5 s DE SILENCIO, UNA Y OTRA VEZ. ES
+ *      DISTINTO DEL INCENDIO (PITIDO RAPIDO Y CONTINUO), ASI SE SABE DE OIDO
+ *      QUE ALARMA ES. SOLO SE CALLA CON LA CLAVE CORRECTA.
+ *      - APAGADO  : ESPERANDO LA CLAVE
  *   LAS LETRAS A, B, C, D SOLO SE MUESTRAN (EL MENU VIENE EN OTRA ETAPA).
  *
- * TIMERS : TIM10 = LED (heartbeat), TIM9 = BARRIDO DEL TECLADO CADA 2 ms.
+ * TIMERS : TIM10 = LED (heartbeat), TIM9 = BARRIDO DEL TECLADO CADA 2 ms,
+ *          TIM11 = RITMO DEL BUZZER DE LA ALARMA (250 ms).
  *
  * ===================== FSM ===================== *
  *
@@ -26,6 +36,7 @@
  *   --------------------  ----------------------  ---------------------  ---------------------------
  *   STATE_IDLE            EV_KEYPAD_TICK          STATE_KEYPAD_SCAN      -
  *   STATE_IDLE            EV_MESSAGE_TIMEOUT      STATE_SHOW_PROMPT      -
+ *   STATE_IDLE            EV_BLINK_TICK (alarma)  STATE_ALARM_BEEP       -
  *   STATE_KEYPAD_SCAN     hay tecla nueva         STATE_KEY_PRESSED      keypad_scan_step()
  *   STATE_KEYPAD_SCAN     no hay tecla            STATE_IDLE             keypad_scan_step()
  *   STATE_KEY_PRESSED     tecla = #               STATE_CHECK_PASSWORD   mostrar la tecla
@@ -33,10 +44,11 @@
  *   STATE_CHECK_PASSWORD  clave bien              STATE_DOOR_OPEN        comparar
  *   STATE_CHECK_PASSWORD  clave mal, < 3 veces    STATE_WRONG_PASSWORD   comparar, intentos++
  *   STATE_CHECK_PASSWORD  clave mal, 3 veces      STATE_ALARM            comparar, intentos++
- *   STATE_DOOR_OPEN       (incondicional)         STATE_IDLE             mensaje 3 s, apaga alarma
- *   STATE_WRONG_PASSWORD  (incondicional)         STATE_IDLE             mensaje 3 s
- *   STATE_ALARM           (incondicional)         STATE_IDLE             mensaje 3 s, prende alarma
- *   STATE_SHOW_PROMPT     (incondicional)         STATE_IDLE             dibuja la pantalla de la clave
+ *   STATE_DOOR_OPEN       (incondicional)         STATE_IDLE             mensaje 3 s, RGB verde, apaga alarma y buzzer
+ *   STATE_WRONG_PASSWORD  (incondicional)         STATE_IDLE             mensaje 3 s, RGB amarillo
+ *   STATE_ALARM           (incondicional)         STATE_IDLE             mensaje 3 s, RGB magenta, prende alarma y buzzer
+ *   STATE_ALARM_BEEP      (incondicional)         STATE_IDLE             siguiente paso del "bip-bip... pausa"
+ *   STATE_SHOW_PROMPT     (incondicional)         STATE_IDLE             dibuja la pantalla, RGB apagado o magenta
  *   STATE_ERROR           (cualquiera)            STATE_IDLE             recuperacion
  */
 #include <stdio.h>
@@ -46,6 +58,8 @@
 #include "serial.h"
 #include "lcd.h"
 #include "keypad.h"
+#include "leds.h"
+#include "alarm.h"
 
 #define PASSWORD_LEN        4U      /* LA CLAVE ES DE 4 NUMEROS EXACTOS: NO DEJA ESCRIBIR MAS */
 #define MAX_ATTEMPTS        3U      /* INTENTOS FALLIDOS ANTES DE LA ALARMA */
@@ -60,6 +74,7 @@ typedef enum {                                              /* LISTA DE ESTADOS 
     STATE_DOOR_OPEN,        /* CLAVE CORRECTA */
     STATE_WRONG_PASSWORD,   /* CLAVE INCORRECTA (TODAVIA QUEDAN INTENTOS) */
     STATE_ALARM,            /* SE ACABARON LOS INTENTOS */
+    STATE_ALARM_BEEP,       /* AVANZA UN PASO EL RITMO DEL BUZZER MIENTRAS HAY ALARMA */
     STATE_SHOW_PROMPT,      /* DIBUJA LA PANTALLA NORMAL (PEDIR CLAVE) */
     STATE_ERROR,            /* ESTADO INVALIDO (TRAMPA): SE RECUPERA HACIA STATE_IDLE */
     NUM_STATES              /* CENTINELA: CANTIDAD DE ESTADOS, SIRVE PARA VALIDAR EL RANGO */
@@ -69,7 +84,8 @@ typedef enum {                                              /* LISTA DE ESTADOS 
 typedef enum {                                              /* LISTA DE EVENTOS */
     EV_NONE,                /* NO HA OCURRIDO NADA */
     EV_KEYPAD_TICK,         /* EL TIM9 AVISO: TOCA LEER LA SIGUIENTE FILA */
-    EV_MESSAGE_TIMEOUT      /* YA SE MOSTRO UN MENSAJE POR 3 s */
+    EV_MESSAGE_TIMEOUT,     /* YA SE MOSTRO UN MENSAJE POR 3 s */
+    EV_BLINK_TICK           /* EL TIM11 AVISO (CADA 250 ms) */
 } Event_t;                                                  /* NOMBRE DEL TIPO */
 
 /* VARIABLES DE LA FSM */
@@ -81,6 +97,12 @@ static char typed[PASSWORD_LEN + 1U];                   /* LO QUE SE VA ESCRIBIE
 static uint8_t typed_len = 0U;                              /* CUANTOS NUMEROS SE HAN ESCRITO */
 static uint8_t failed_attempts = 0U;                        /* INTENTOS FALLIDOS SEGUIDOS */
 static bool alarm_on = false;                               /* true MIENTRAS LA ALARMA ESTA ACTIVA */
+/* RITMO DE LA ALARMA DE INTRUSO: CADA CASILLA DURA 250 ms (UN AVISO DEL TIM11).
+   1 = SUENA, 0 = CALLADO. EN TOTAL SON 8 CASILLAS = 2 s, Y SE REPITE:
+       BIP (250) - SILENCIO (250) - BIP (250) - SILENCIO LARGO (1250)            */
+#define INTRUDER_STEPS      8U      /* CASILLAS DEL RITMO */
+static const bool intruder_pattern[INTRUDER_STEPS] = {true, false, true, false, false, false, false, false};
+static uint8_t beep_step = 0U;                              /* EN QUE CASILLA DEL RITMO VOY */
 static char last_key = KEYPAD_NO_KEY;                       /* ULTIMA TECLA QUE SE OPRIMIO */
 static bool message_active = false;                         /* true MIENTRAS HAY UN MENSAJE DE 3 s EN PANTALLA */
 static uint32_t message_start = 0U;                         /* CUANDO EMPEZO ESE MENSAJE (ms) */
@@ -110,6 +132,8 @@ void app_init(void)                                         /* SE LLAMA UNA SOLA
     }
     lcd_show_cursor(false);                                  /* SIN CURSOR SUBRAYADO */
     keypad_init();                                           /* FILAS PC0..PC3, COLUMNAS PB13, PB14, PB15, PB1 Y TIM9 CADA 2 ms */
+    leds_init();                                             /* RGB (PC6, PC7, PC8) Y LEDS DE AFUERA COMO SALIDAS, TODO APAGADO */
+    alarm_init();                                            /* PA8 (BUZZER) APAGADO Y TIM11 CADA 250 ms */
     typed_clear();                                           /* EMPIEZO SIN NADA ESCRITO */
     serial_send("CLAVE: 4 NUMEROS. # CONFIRMA, * BORRA.\r\n"); /* INSTRUCCIONES */
     current_state = STATE_SHOW_PROMPT;                       /* LO PRIMERO ES DIBUJAR LA PANTALLA */
@@ -150,6 +174,10 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
         }
         else if (current_event == EV_MESSAGE_TIMEOUT) {     /* SE ACABARON LOS 3 s DEL MENSAJE */
             current_state = STATE_SHOW_PROMPT;              /* SIGUIENTE ESTADO: VOLVER A LA PANTALLA NORMAL */
+            state_entry_flag = 1U;                          /* AL LLEGAR, SU [ENTER] CORRE UNA VEZ */
+        }
+        else if ((current_event == EV_BLINK_TICK) && alarm_on) { /* PASARON 250 ms Y HAY ALARMA */
+            current_state = STATE_ALARM_BEEP;               /* SIGUIENTE ESTADO: CAMBIAR EL BUZZER */
             state_entry_flag = 1U;                          /* AL LLEGAR, SU [ENTER] CORRE UNA VEZ */
         }
         break;
@@ -208,9 +236,11 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
             failed_attempts = 0U;                           /* REINICIO LOS INTENTOS */
             if (alarm_on) {                                 /* ESTABA SONANDO LA ALARMA? */
                 alarm_on = false;                           /* LA APAGO */
+                alarm_buzzer_set(false);                    /* CALLO EL BUZZER */
                 serial_send("ALARMA APAGADA\r\n");          /* AVISO POR LA TERMINAL */
             }
             message_show("  CLAVE CORRECTA", "  PUERTA ABIERTA"); /* MENSAJE POR 3 s (AQUI DESPUES SE ABRE EL SERVO) */
+            leds_rgb_set(RGB_GREEN);                        /* RGB EN VERDE */
             serial_send("CLAVE CORRECTA: PUERTA ABIERTA\r\n");  /* AVISO POR LA TERMINAL */
             state_entry_flag = 0U;                          /* [ENTER] YA CORRIO */
         }
@@ -223,6 +253,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
             (void)snprintf(line, sizeof line, "  INTENTO %u DE %u",
                            (unsigned int)failed_attempts, (unsigned int)MAX_ATTEMPTS); /* EJ: "INTENTO 1 DE 3" */
             message_show(" CLAVE INCORRECTA", line);        /* MENSAJE POR 3 s */
+            leds_rgb_set(RGB_YELLOW);                       /* RGB EN AMARILLO (ROJO + VERDE) */
             serial_send("CLAVE INCORRECTA\r\n");            /* AVISO POR LA TERMINAL */
             state_entry_flag = 0U;                          /* [ENTER] YA CORRIO */
         }
@@ -232,9 +263,25 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
 
     case STATE_ALARM: /* TRES INTENTOS FALLIDOS */
         if (state_entry_flag) {                             /* [ENTER]: SOLO LA PRIMERA PASADA */
-            alarm_on = true;                                /* PRENDO LA ALARMA (DESPUES AQUI SUENA EL BUZZER) */
+            alarm_on = true;                                /* PRENDO LA ALARMA */
+            beep_step = 0U;                                 /* EMPIEZO EN LA PRIMERA CASILLA DEL RITMO */
+            alarm_buzzer_set(intruder_pattern[beep_step]);  /* LA PRIMERA CASILLA ES "SUENA" */
             message_show("  !!! ALARMA !!!", " 3 INTENTOS FALLIDOS"); /* MENSAJE POR 3 s */
+            leds_rgb_set(RGB_MAGENTA);                      /* RGB EN MAGENTA (ROJO + AZUL) */
             serial_send("ALARMA: 3 INTENTOS FALLIDOS\r\n"); /* AVISO POR LA TERMINAL */
+            state_entry_flag = 0U;                          /* [ENTER] YA CORRIO */
+        }
+        current_state = STATE_IDLE;                         /* TRANSICION INCONDICIONAL: A ESPERAR */
+        state_entry_flag = 1U;                              /* AL LLEGAR, SU [ENTER] CORRE UNA VEZ */
+        break;
+
+    case STATE_ALARM_BEEP: /* PITIDO DE LA ALARMA */
+        if (state_entry_flag) {                             /* [ENTER]: SOLO LA PRIMERA PASADA */
+            beep_step++;                                    /* PASO A LA SIGUIENTE CASILLA */
+            if (beep_step >= INTRUDER_STEPS) {              /* ME PASE DE LA ULTIMA? */
+                beep_step = 0U;                             /* VUELVO A EMPEZAR EL RITMO */
+            }
+            alarm_buzzer_set(intruder_pattern[beep_step]);  /* SUENA O SE CALLA SEGUN LA CASILLA */
             state_entry_flag = 0U;                          /* [ENTER] YA CORRIO */
         }
         current_state = STATE_IDLE;                         /* TRANSICION INCONDICIONAL: A ESPERAR */
@@ -244,6 +291,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
     case STATE_SHOW_PROMPT: /* PANTALLA NORMAL */
         if (state_entry_flag) {                             /* [ENTER]: SOLO LA PRIMERA PASADA */
             lcd_show_prompt();                              /* DIBUJO LAS FILAS 0, 1 Y 2 */
+            leds_rgb_set(alarm_on ? RGB_MAGENTA : RGB_OFF); /* SI HAY ALARMA SIGUE EN MAGENTA, SI NO SE APAGA */
             state_entry_flag = 0U;                          /* [ENTER] YA CORRIO */
         }
         current_state = STATE_IDLE;                         /* TRANSICION INCONDICIONAL: A ESPERAR */
@@ -264,8 +312,8 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
 /* ---------------------------------------------------------------------------
  * get_next_event()
  * QUE HACE : Revisa las banderas y los tiempos y devuelve A LO SUMO un evento.
- * COMO     : Primero el teclado (bandera del TIM9) y despues si ya se cumplieron
- *            los 3 s de un mensaje (HAL_GetTick).
+ * COMO     : Primero el teclado (bandera del TIM9), despues si ya se cumplieron
+ *            los 3 s de un mensaje (HAL_GetTick) y por ultimo el ritmo del TIM11.
  * LA LLAMA : STATE_IDLE en app_loop().
  * --------------------------------------------------------------------------- */
 static Event_t get_next_event(void)                         /* CONVIERTE BANDERAS EN UN EVENTO */
@@ -276,6 +324,9 @@ static Event_t get_next_event(void)                         /* CONVIERTE BANDERA
     if (message_active && ((HAL_GetTick() - message_start) >= T_MESSAGE_MS)) { /* HAY MENSAJE Y YA PASARON 3 s? */
         message_active = false;                             /* EL MENSAJE SE ACABO */
         return EV_MESSAGE_TIMEOUT;                          /* PRIORIDAD 2 */
+    }
+    if (alarm_take_tick()) {                                 /* LEE Y BAJA LA BANDERA QUE DEJO EL TIM11 */
+        return EV_BLINK_TICK;                               /* PRIORIDAD 3 */
     }
     return EV_NONE;                                         /* NO PASO NADA */
 }

@@ -3,9 +3,9 @@
  leds.h - LEDS INDICADORES DE LA CASA
  ==============================================================================
    Afuera   : LED rojo de incendio (PC10) y LED azul de lluvia (PC11).
-   Entrada  : LED RGB de catodo comun para la clave: rojo PC6, verde PC7,
-              azul PC8. Mezclando salen amarillo (R + G) y magenta (R + B).
-   Todos van directo al pin con una resistencia de 220 ohm.
+   Entrada  : LED RGB de catodo comun para la clave: rojo PC7, verde PC8,
+              azul PC6. Mezclando salen amarillo (R + G) y magenta (R + B).
+   Todos van directo al pin con su resistencia (ver leds.c).
 
  LO INCLUYEN: app.c
 

@@ -32,8 +32,9 @@
  - Buzzer activo de 5 V manejado con un transistor 2N2222: base a PA8 con
    1 kohm, emisor a GND, buzzer entre +5 V y el colector, y un diodo en
    paralelo con el buzzer (raya hacia +5 V).
- - LEDs indicadores con 220 ohm cada uno: rojo de incendio, azul de lluvia y
-   un LED RGB de catodo comun para la clave (pata larga a GND).
+ - LEDs indicadores: rojo de incendio y azul de lluvia con 220 ohm, y un LED
+   RGB de catodo comun para la clave (pata larga a GND) con 470 ohm en el
+   rojo y 1 kohm en el verde y en el azul.
  - LED verde LD2 de la tarjeta (heartbeat).
  - Todas las tierras van unidas.
 
@@ -54,9 +55,9 @@
    PA8  -> base del 2N2222 del buzzer      (salida digital, con 1 kohm)
    PC10 -> LED rojo de incendio            (salida digital)
    PC11 -> LED azul de lluvia              (salida digital)
-   PC6  -> rojo del LED RGB                (salida digital)
-   PC7  -> verde del LED RGB               (salida digital)
-   PC8  -> azul del LED RGB                (salida digital)
+   PC7  -> rojo del LED RGB                (salida digital, con 470 ohm)
+   PC8  -> verde del LED RGB               (salida digital, con 1 kohm)
+   PC6  -> azul del LED RGB                (salida digital, con 1 kohm)
    PA2  -> TX de la USART2 hacia el ST-LINK (funcion alterna AF07)
    PA3  <- RX de la USART2 desde el ST-LINK (funcion alterna AF07)
    PA5  -> LED verde LD2                   (salida digital)

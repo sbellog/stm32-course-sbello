@@ -3,9 +3,13 @@
  leds.c - LEDS INDICADORES: INCENDIO, LLUVIA Y RGB DE LA CLAVE
  ==============================================================================
  COMO SE CONECTAN
-   Cada LED va del pin a GND con una resistencia de 220 ohm en serie:
-       PIN --[220]--|>|-- GND        corriente = (3.3 - 2.0) V / 220 = 6 mA
-   Pin en 1 = prendido, pin en 0 = apagado.
+   Cada LED va del pin a GND con una resistencia en serie:
+       PIN --[R]--|>|-- GND          pin en 1 = prendido, pin en 0 = apagado.
+   LEDs de afuera (rojo de incendio y azul de lluvia): 220 ohm.
+   RGB: rojo 470 ohm, verde 1 kohm, azul 1 kohm. El rojo prende con unos 2 V
+   y el verde y el azul con unos 3 V, y el ojo ve el verde mas brillante;
+   con resistencias distintas los tres colores brillan parecido y las mezclas
+   (amarillo y magenta) se ven bien.
 
    El RGB es de catodo comun: son tres LEDs (rojo, verde, azul) en una sola
    capsula, con la pata negativa (la mas larga) compartida y conectada a GND.
@@ -23,9 +27,9 @@
 #include "leds.h"              /* MIS FUNCIONES PUBLICAS DE LOS LEDS */
 
 #define LEDS_PORT       GPIOC                                /* TODOS LOS LEDS ESTAN EN EL PUERTO C */
-#define LED_RGB_R       GPIO_PIN_6                           /* PC6: ROJO DEL RGB */
-#define LED_RGB_G       GPIO_PIN_7                           /* PC7: VERDE DEL RGB */
-#define LED_RGB_B       GPIO_PIN_8                           /* PC8: AZUL DEL RGB */
+#define LED_RGB_R       GPIO_PIN_7                           /* PC7: ROJO DEL RGB (CON 470 OHM) */
+#define LED_RGB_G       GPIO_PIN_8                           /* PC8: VERDE DEL RGB (CON 1 kOHM) */
+#define LED_RGB_B       GPIO_PIN_6                           /* PC6: AZUL DEL RGB (CON 1 kOHM) */
 #define LED_FIRE        GPIO_PIN_10                          /* PC10: LED ROJO DE INCENDIO */
 #define LED_RAIN        GPIO_PIN_11                          /* PC11: LED AZUL DE LLUVIA */
 
@@ -88,13 +92,13 @@ void leds_rgb_set(rgb_color_t color)                        /* COLOR DEL RGB */
 
     switch (color) {                                         /* SEGUN EL COLOR PEDIDO... */
     case RGB_GREEN:                                          /* VERDE */
-        HAL_GPIO_WritePin(LEDS_PORT, LED_RGB_G, GPIO_PIN_SET);              /* SOLO PC7 */
+        HAL_GPIO_WritePin(LEDS_PORT, LED_RGB_G, GPIO_PIN_SET);              /* SOLO EL VERDE (PC8) */
         break;
     case RGB_YELLOW:                                         /* AMARILLO = ROJO + VERDE */
-        HAL_GPIO_WritePin(LEDS_PORT, LED_RGB_R | LED_RGB_G, GPIO_PIN_SET);  /* PC6 Y PC7 */
+        HAL_GPIO_WritePin(LEDS_PORT, LED_RGB_R | LED_RGB_G, GPIO_PIN_SET);  /* ROJO (PC7) Y VERDE (PC8) */
         break;
     case RGB_MAGENTA:                                        /* MAGENTA = ROJO + AZUL */
-        HAL_GPIO_WritePin(LEDS_PORT, LED_RGB_R | LED_RGB_B, GPIO_PIN_SET);  /* PC6 Y PC8 */
+        HAL_GPIO_WritePin(LEDS_PORT, LED_RGB_R | LED_RGB_B, GPIO_PIN_SET);  /* ROJO (PC7) Y AZUL (PC6) */
         break;
     case RGB_OFF:                                            /* APAGADO */
     default:                                                 /* CUALQUIER VALOR RARO: APAGADO */
