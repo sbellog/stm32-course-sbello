@@ -1,0 +1,119 @@
+/*
+ ==============================================================================
+ Nombre: Sara Ximena Bello Gomez
+ PROYECTO FINAL - TALLER V - CASA AUTOMATIZADA CON LA HAL
+ ==============================================================================
+
+ QUE HACE EL EQUIPO
+
+ Una maqueta de casa que se controla con un teclado 4x4 y muestra todo en una
+ pantalla LCD de 20x4. Con una clave se abre la puerta principal; si se
+ equivoca 3 veces se activa la alarma. Ademas (se va agregando por etapas):
+ sensor de llama con buzzer, sensor de lluvia que cierra puertas y ventanas,
+ fotoresistencia que prende las luces de noche, temperatura con un LM35 y
+ servos que mueven las puertas y ventanas.
+
+ DESCRIPCION DEL HARDWARE UTILIZADO (POR AHORA)
+
+ - Tarjeta NUCLEO-F411RE (STM32F411RE). Reloj de 100 MHz con el PLL a partir
+   del HSI de 16 MHz. Se alimenta y se programa por el USB del ST-LINK, que
+   tambien es el puerto serial (USART2) que se ve en el computador.
+ - Pantalla LCD 20x4 (controlador HD44780) con modulo I2C PCF8574 por detras.
+   Direccion I2C 0x24 (puentes A0 y A1 soldados). Se alimenta con 5 V.
+ - Modulo Tiny RTC DS1307, direccion I2C 0x68. Se alimenta con 5 V y comparte
+   el bus I2C con la LCD.
+ - Teclado matricial 4x4 de membrana (8 cables: 4 filas y 4 columnas). No
+   necesita alimentacion: solo une una fila con una columna al oprimir.
+ - LED verde LD2 de la tarjeta (heartbeat).
+ - Todas las tierras van unidas.
+
+ CONEXIONES (PIN DEL MICROCONTROLADOR -> ELEMENTO)
+
+   PB8  -> SCL de la LCD y del RTC         (I2C1, funcion alterna AF04)
+   PB9  <-> SDA de la LCD y del RTC        (I2C1, funcion alterna AF04)
+   PC0  -> fila 1 del teclado (pin 1)      (salida, drenador abierto)
+   PC1  -> fila 2 del teclado (pin 2)      (salida, drenador abierto)
+   PC2  -> fila 3 del teclado (pin 3)      (salida, drenador abierto)
+   PC3  -> fila 4 del teclado (pin 4)      (salida, drenador abierto)
+   PB13 <- columna 1 del teclado (pin 5)   (entrada con pull-up, CN10 pin 30)
+   PB14 <- columna 2 del teclado (pin 6)   (entrada con pull-up, CN10 pin 28)
+   PB15 <- columna 3 del teclado (pin 7)   (entrada con pull-up, CN10 pin 26)
+   PB1  <- columna 4 del teclado (pin 8)   (entrada con pull-up, CN10 pin 24)
+   PA2  -> TX de la USART2 hacia el ST-LINK (funcion alterna AF07)
+   PA3  <- RX de la USART2 desde el ST-LINK (funcion alterna AF07)
+   PA5  -> LED verde LD2                   (salida digital)
+
+ TIMERS UTILIZADOS (UNO POR TAREA)
+
+   TIM10 (16 bits): heartbeat. Interrupcion cada 250 ms para cambiar el LD2.
+   TIM9  (16 bits): barrido del teclado. Interrupcion cada 2 ms.
+   SysTick (1 ms) : base de tiempo de la HAL (HAL_GetTick) para los tiempos
+                    de la maquina de estados (por ejemplo, cuanto dura un
+                    mensaje en la pantalla).
+
+ DESCRIPCION DEL SOFTWARE
+
+ - Esta hecho con la libreria HAL de ST. El main() solo inicializa (HAL,
+   reloj y LED) y despues llama app_loop() para siempre.
+ - Organizacion de carpetas:
+     Core/Src     : main.c, vectores de interrupcion (stm32f4xx_it.c) y
+                    arranque del micro.
+     common/      : un archivo por periferico (i2c_bus, lcd, rtc, keypad,
+                    serial, heartbeat, system). Aqui esta el COMO se maneja
+                    cada modulo.
+     app_0_scan ... app_3_teclado: etapas de prueba. Cada una tiene su app.c
+                    y se escoge cual se compila con la variable APP en CMake.
+ - Las interrupciones solo levantan banderas. La maquina de estados (FSM) de
+   cada app.c las convierte en eventos con get_next_event() y hace el trabajo
+   en el while(1), sin delays que la bloqueen.
+
+ ESTE MAIN ES EL MISMO PARA TODAS LAS ETAPAS DE PRUEBA.
+ LO QUE CAMBIA ES EL app.c QUE SE COMPILA, Y ESO SE ESCOGE CON LA VARIABLE
+ APP EN CMAKE (.vscode/settings.json): scan, lcd, rtc O teclado.
+ ==============================================================================
+*/
+#include "stm32f4xx_hal.h"
+#include "system.h"
+#include "heartbeat.h"
+#include "keypad.h"
+#include "app.h"
+
+/* ---------------------------------------------------------------------------
+ * main()
+ * QUE HACE : Punto de entrada: inicializa todo y repite la maquina de estados para
+ *            siempre.
+ * COMO     : HAL_Init, reloj a 100 MHz, LED y app_init(); despues while(1) con
+ *            app_loop().
+ * LA LLAMA : Reset_Handler (startup_stm32f411xx.S) despues del reset.
+ * --------------------------------------------------------------------------- */
+int main(void)                                               /* PUNTO DE ENTRADA: LO LLAMA Reset_Handler (startup_stm32f411xx.S) DESPUES DE COPIAR .data Y LIMPIAR .bss */
+{
+    HAL_Init();                                              /* HAL: FLASH_ACR (PREFETCH, CACHES), NVIC (GRUPO DE PRIORIDADES), SYSTICK = 1 ms, LLAMA HAL_MspInit */
+    SystemClock_Config();                                    /* RCC + PWR + FLASH: HSI 16 MHz -> PLL -> 100 MHz (VER system.c) */
+    heartbeat_init(250U);                                    /* PA5 SALIDA + TIM10 (PSC 9999, ARR 2499) CON INTERRUPCION: LED CADA 250 ms */
+    app_init();                                              /* LO QUE NECESITE LA ETAPA QUE SE COMPILO (VER SU app.c) */
+
+    while (1) {                                              /* CICLO INFINITO: UN MICRO NUNCA TERMINA SU PROGRAMA */
+        app_loop();                                          /* UNA PASADA DE LA MAQUINA DE ESTADOS (NUNCA SE BLOQUEA) */
+    }
+}
+
+/* CALLBACKS DE LA HAL (SOLO ATIENDEN EL EVENTO Y REGRESAN, SIN LOGICA DE LA FSM) */
+
+/* COMPARTIDA POR TODOS LOS TIMERS: SIEMPRE REVISAR htim->Instance */
+/* ---------------------------------------------------------------------------
+ * HAL_TIM_PeriodElapsedCallback()
+ * QUE HACE : Atiende el desborde de cualquier timer con interrupcion.
+ * COMO     : Revisa htim->Instance: si es el TIM10 cambia el LED; si es el TIM9
+ *            avisa que toca leer la siguiente fila del teclado.
+ * LA LLAMA : La HAL, desde HAL_TIM_IRQHandler (vectores del TIM10 y del TIM9).
+ * --------------------------------------------------------------------------- */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)  /* LA LLAMA HAL_TIM_IRQHandler CUANDO UIF = 1 EN EL TIMx_SR DE CUALQUIER TIMER CON UIE = 1 */
+{
+    if (htim->Instance == TIM10) {                           /* ES EL TIM10 (EL DEL LED)? */
+        heartbeat_toggle();                                  /* INVIERTO PA5: LED CADA 250 ms, PASE LO QUE PASE EN LA FSM */
+    }
+    else if (htim->Instance == TIM9) {                       /* ES EL TIM9 (EL DEL TECLADO)? */
+        keypad_tick_elapsed();                               /* SOLO LEVANTO LA BANDERA: EL BARRIDO LO HACE LA FSM */
+    }
+}

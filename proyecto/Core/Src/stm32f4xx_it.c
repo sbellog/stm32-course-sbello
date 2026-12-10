@@ -1,0 +1,101 @@
+/*
+ ==============================================================================
+ stm32f4xx_it.c - VECTORES DE INTERRUPCION DE LA CASA
+ ==============================================================================
+ QUE ES UN VECTOR DE INTERRUPCION
+   Cuando un periferico levanta una bandera (por ejemplo UIF del TIM10) y su
+   interrupcion esta habilitada en el periferico y en el NVIC, la CPU deja lo
+   que estaba haciendo, guarda sus registros en la pila y salta a la direccion
+   que esta en la tabla de vectores (startup_stm32f411xx.S). Esa direccion es
+   una de las funciones de este archivo. Al terminar, la CPU vuelve a donde iba.
+
+ LOS NOMBRES NO SON ARBITRARIOS
+   Deben coincidir exactamente con los de la tabla de vectores. Si un nombre
+   esta mal escrito, el arranque usa Default_Handler (un ciclo infinito) y el
+   programa se cuelga.
+
+ QUE HACE CADA VECTOR
+   Solo le pasa el control a la HAL. La HAL lee el registro de estado del
+   periferico, mira que bandera se levanto, la limpia (si no se limpia, la
+   interrupcion se repite para siempre) y llama al callback que corresponde:
+     SysTick          -> HAL_IncTick() (cuenta de ms)
+     TIM10 / TIM9     -> HAL_TIM_PeriodElapsedCallback            (Src/main.c)
+     USART2 / DMA1 S5 -> HAL_UARTEx_RxEventCallback               (common/serial.c)
+
+ PRIORIDADES EN EL NVIC (NUMERO MAS BAJO = MAS IMPORTANTE)
+   Las fija cada modulo con HAL_NVIC_SetPriority en su init. El LED (TIM10)
+   tiene la prioridad mas baja (3); el teclado (TIM9) y la UART tienen 2.
+ ==============================================================================
+*/
+#include "stm32f4xx_hal.h"
+
+/* HANDLES DEFINIDOS EN LOS MODULOS DE common/ */
+extern UART_HandleTypeDef huart2;                            /* HANDLE DE LA USART2, DEFINIDO EN serial.c */
+extern DMA_HandleTypeDef  hdma_usart2_rx;                    /* HANDLE DEL DMA1 STREAM 5 (RX DE LA USART2), EN serial.c */
+extern TIM_HandleTypeDef  htim10;                            /* HANDLE DEL TIM10 (LED), EN heartbeat.c */
+extern TIM_HandleTypeDef  htim9;                             /* HANDLE DEL TIM9 (BARRIDO DEL TECLADO), EN keypad.c */
+
+/* SYSTICK CADA 1 ms: BASE DE TIEMPO DE LA HAL (HAL_GetTick, HAL_Delay Y LOS TIMEOUTS) */
+/* ---------------------------------------------------------------------------
+ * SysTick_Handler()
+ * QUE HACE : Cuenta milisegundos: es el reloj de HAL_GetTick().
+ * COMO     : Suma 1 a uwTick con HAL_IncTick().
+ * LA LLAMA : El SysTick del nucleo, cada 1 ms.
+ * --------------------------------------------------------------------------- */
+void SysTick_Handler(void)                                   /* EXCEPCION DEL SYSTICK: EL CONTADOR DE 24 BITS DEL NUCLEO LLEGA A 0 CADA 1 ms */
+{
+    HAL_IncTick();                                           /* uwTick++ : DE AQUI SALE HAL_GetTick() QUE USA LA FSM PARA LOS PERIODOS */
+}
+
+/* TIM10: LED CADA 250 ms -> HAL_TIM_PeriodElapsedCallback.
+   COMPARTE EL VECTOR CON EL UPDATE DEL TIM1, QUE NO TIENE INTERRUPCIONES PRENDIDAS */
+/* ---------------------------------------------------------------------------
+ * TIM1_UP_TIM10_IRQHandler()
+ * QUE HACE : Atiende el desborde del TIM10 (LED).
+ * COMO     : HAL_TIM_IRQHandler revisa UIF, la limpia y llama
+ *            HAL_TIM_PeriodElapsedCallback.
+ * LA LLAMA : El NVIC, cada 250 ms.
+ * --------------------------------------------------------------------------- */
+void TIM1_UP_TIM10_IRQHandler(void)                          /* VECTOR 25 DE LA TABLA: LO COMPARTEN EL UPDATE DEL TIM1 Y EL TIM10 */
+{
+    HAL_TIM_IRQHandler(&htim10);                             /* LEE TIM10_SR: SI UIF = 1 Y UIE = 1, LIMPIA UIF Y LLAMA HAL_TIM_PeriodElapsedCallback */
+}
+
+/* TIM9: CADA 2 ms TOCA LEER LA SIGUIENTE FILA DEL TECLADO -> HAL_TIM_PeriodElapsedCallback.
+   COMPARTE EL VECTOR CON EL BREAK DEL TIM1, QUE TAMPOCO SE USA */
+/* ---------------------------------------------------------------------------
+ * TIM1_BRK_TIM9_IRQHandler()
+ * QUE HACE : Atiende el desborde del TIM9 (barrido del teclado).
+ * COMO     : HAL_TIM_IRQHandler limpia UIF y llama HAL_TIM_PeriodElapsedCallback.
+ * LA LLAMA : El NVIC, cada 2 ms.
+ * --------------------------------------------------------------------------- */
+void TIM1_BRK_TIM9_IRQHandler(void)                          /* VECTOR 24: LO COMPARTEN EL BREAK DEL TIM1 Y EL TIM9 */
+{
+    HAL_TIM_IRQHandler(&htim9);                              /* LEE TIM9_SR: LIMPIA UIF Y LLAMA HAL_TIM_PeriodElapsedCallback (TECLADO) */
+}
+
+/* USART2: LINEA EN REPOSO (IDLE) Y ERRORES -> HAL_UARTEx_RxEventCallback */
+/* ---------------------------------------------------------------------------
+ * USART2_IRQHandler()
+ * QUE HACE : Atiende la USART2: linea quieta (IDLE) o errores.
+ * COMO     : HAL_UART_IRQHandler revisa IDLE y los errores y llama el callback que
+ *            corresponde.
+ * LA LLAMA : El NVIC, al terminar de llegar un comando.
+ * --------------------------------------------------------------------------- */
+void USART2_IRQHandler(void)                                 /* VECTOR DE LA USART2 */
+{
+    HAL_UART_IRQHandler(&huart2);                            /* LEE USART2_SR: SI IDLE = 1 (LA LINEA RX QUEDO QUIETA) LA LIMPIA Y LLAMA HAL_UARTEx_RxEventCallback */
+}
+
+/* DMA1 STREAM 5: RECEPCION DE LA USART2 (BUFFER LLENO) -> HAL_UARTEx_RxEventCallback */
+/* ---------------------------------------------------------------------------
+ * DMA1_Stream5_IRQHandler()
+ * QUE HACE : Atiende el DMA de recepcion de la USART2.
+ * COMO     : HAL_DMA_IRQHandler revisa si el buffer de 32 bytes se lleno y avisa a
+ *            la UART.
+ * LA LLAMA : El NVIC, si llegan 32 bytes seguidos.
+ * --------------------------------------------------------------------------- */
+void DMA1_Stream5_IRQHandler(void)                           /* VECTOR DEL DMA1 STREAM 5 (RECEPCION DE LA USART2) */
+{
+    HAL_DMA_IRQHandler(&hdma_usart2_rx);                     /* LEE DMA1_HISR: SI EL BUFFER DE 32 BYTES SE LLENO (TCIF5) AVISA CON HAL_UARTEx_RxEventCallback */
+}
