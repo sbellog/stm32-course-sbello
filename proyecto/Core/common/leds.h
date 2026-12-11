@@ -5,7 +5,9 @@
    Afuera   : LED rojo de incendio (PC10) y LED azul de lluvia (PC11).
    Entrada  : LED RGB de catodo comun para la clave: rojo PC7, verde PC8,
               azul PC6. Mezclando salen amarillo (R + G) y magenta (R + B).
-   Todos van directo al pin con su resistencia (ver leds.c).
+   Adentro  : luces blancas de la sala y las habitaciones (PB6). Como son
+              varios LEDs, el pin no los prende directo: mueve un 2N2222.
+   Los demas van directo al pin con su resistencia (ver leds.c).
 
  LO INCLUYEN: app.c
 
@@ -30,9 +32,10 @@ typedef enum {                          /* LISTA DE COLORES */
 } rgb_color_t;                          /* NOMBRE DEL TIPO */
 
 /* ===== FUNCIONES PUBLICAS (EL CODIGO ESTA EN EL .c) ===== */
-void leds_init(void);                   /* CONFIGURA LOS 5 PINES COMO SALIDA, TODO APAGADO */
+void leds_init(void);                   /* CONFIGURA LOS 6 PINES COMO SALIDA, TODO APAGADO */
 void leds_fire_set(bool on);            /* LED ROJO DE INCENDIO */
 void leds_rain_set(bool on);            /* LED AZUL DE LLUVIA */
 void leds_rgb_set(rgb_color_t color);   /* COLOR DEL LED RGB DE LA CLAVE */
+void leds_white_set(bool on);           /* LUCES BLANCAS DE ADENTRO (PB6 -> 2N2222) */
 
 #endif                                  /* FIN DE LA PROTECCION CONTRA DOBLE INCLUSION */

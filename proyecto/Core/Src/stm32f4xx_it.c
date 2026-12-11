@@ -20,7 +20,7 @@
    interrupcion se repite para siempre) y llama al callback que corresponde:
      SysTick          -> HAL_IncTick() (cuenta de ms)
      TIM10/TIM9/TIM11 -> HAL_TIM_PeriodElapsedCallback            (Src/main.c)
-     EXTI9_5 / EXTI2  -> HAL_GPIO_EXTI_Callback                   (common/sensors.c)
+     EXTI9_5 / EXTI2 / EXTI15_10 -> HAL_GPIO_EXTI_Callback        (common/sensors.c)
      ADC1 / DMA2 S0   -> callbacks del ADC                        (common/lm35.c)
      USART2 / DMA1 S5 -> HAL_UARTEx_RxEventCallback               (common/serial.c)
 
@@ -117,6 +117,20 @@ void EXTI9_5_IRQHandler(void)                                /* VECTOR COMPARTID
 void EXTI2_IRQHandler(void)                                  /* VECTOR DE LA LINEA EXTI 2 (PD2 = SENSOR DE LLUVIA) */
 {
     HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_2);                    /* LEE EXTI_PR, BIT 2: SI ESTA EN 1 LO LIMPIA (ESCRIBIENDO 1) Y LLAMA HAL_GPIO_EXTI_Callback */
+}
+
+/* EXTI15_10: FOTORESISTENCIA (LDR) EN PB10 (LAS LINEAS 10 A 15 COMPARTEN VECTOR) -> HAL_GPIO_EXTI_Callback */
+/* ---------------------------------------------------------------------------
+ * EXTI15_10_IRQHandler()
+ * QUE HACE : Atiende los dos flancos de la LDR (PB10).
+ * COMO     : HAL_GPIO_EXTI_IRQHandler limpia el bit 10 de EXTI_PR y llama
+ *            HAL_GPIO_EXTI_Callback. Las columnas del teclado (PB13, PB14, PB15)
+ *            tambien son de este grupo, pero no tienen EXTI: se leen con el TIM9.
+ * LA LLAMA : El NVIC, cuando afuera se oscurece o vuelve la luz.
+ * --------------------------------------------------------------------------- */
+void EXTI15_10_IRQHandler(void)                              /* VECTOR COMPARTIDO DE LAS LINEAS EXTI 10 A 15 */
+{
+    HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_10);                   /* LEE EXTI_PR, BIT 10 (PB10): SI ESTA EN 1 LO LIMPIA (ESCRIBIENDO 1) Y LLAMA HAL_GPIO_EXTI_Callback */
 }
 
 /* ADC1: SOLO PARA ENTERARSE DEL OVERRUN -> HAL_ADC_ErrorCallback */

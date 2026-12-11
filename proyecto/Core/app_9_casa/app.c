@@ -12,7 +12,8 @@
  *       A = PUERTAS (1 PRINCIPAL, 2 HABITACION 1, 3 HABITACION 2: ABRE O CIERRA)
  *       B = VENTANA (1 ABRIR, 2 CERRAR)
  *       C = LUCES   (1 PRENDER, 2 APAGAR, 3 AUTOMATICO CON EL LDR, 4 POR HORARIO)
- *       D = CAMBIAR LA CLAVE (4 NUMEROS NUEVOS Y #)
+ *       D = CAMBIAR LA CLAVE EN 3 PASOS: CLAVE ACTUAL, CLAVE NUEVA Y REPETIR
+ *           LA NUEVA (CADA UNA CON 4 NUMEROS Y #)
  *       * = SALIR A LA PANTALLA DE INICIO
  *     POR AHORA LAS PUERTAS, LA VENTANA Y LAS LUCES SOLO CAMBIAN DE ESTADO EN LA
  *     PANTALLA; LOS SERVOS, EL LDR Y LOS LEDS BLANCOS SE CONECTAN DESPUES.
@@ -153,7 +154,9 @@ typedef enum {                                              /* LISTA DE PANTALLA
     SCREEN_MENU_DOORS,      /* MENU A: PUERTAS */
     SCREEN_MENU_WINDOW,     /* MENU B: VENTANA */
     SCREEN_MENU_LIGHTS,     /* MENU C: LUCES */
-    SCREEN_NEW_PASSWORD,    /* MENU D: CLAVE NUEVA */
+    SCREEN_OLD_PASSWORD,    /* MENU D, PASO 1: CLAVE ACTUAL */
+    SCREEN_NEW_PASSWORD,    /* MENU D, PASO 2: CLAVE NUEVA */
+    SCREEN_CONFIRM_PASSWORD, /* MENU D, PASO 3: REPETIR LA NUEVA */
     SCREEN_QUESTION         /* PREGUNTA DEL HORARIO: PRENDER O APAGAR LAS LUCES */
 } Screen_t;                                                 /* NOMBRE DEL TIPO */
 
@@ -178,6 +181,7 @@ static uint32_t second_start = 0U;                          /* CUANDO EMPEZO EL 
 /* LA CLAVE */
 static char password[PASSWORD_LEN + 1U] = "2115";           /* CLAVE GUARDADA (+1 PARA EL '\0') */
 static char typed[PASSWORD_LEN + 1U];                       /* LO QUE SE VA ESCRIBIENDO */
+static char new_password[PASSWORD_LEN + 1U];                /* CLAVE NUEVA DEL PASO 2, PARA COMPARARLA EN EL PASO 3 */
 static uint8_t typed_len = 0U;                              /* CUANTOS NUMEROS SE HAN ESCRITO */
 static uint8_t failed_attempts = 0U;                        /* INTENTOS FALLIDOS SEGUIDOS */
 static bool session_open = false;                           /* true DESPUES DE PONER LA CLAVE: SE PUEDE ENTRAR A LOS MENUS */
@@ -218,7 +222,7 @@ static bool     typed_add_or_delete(char key);              /* NUMERO = AGREGA, 
 static void     message_show(const char *line1, const char *line2); /* MENSAJE DE 3 s EN LAS FILAS 1 Y 2 */
 static void     screen_draw(void);                          /* DIBUJA LA PANTALLA ACTUAL (O LA DEL INCENDIO) */
 static void     screen_draw_home(void);                     /* PANTALLA DE INICIO */
-static void     screen_draw_password(const char *title, bool show_attempts); /* PANTALLA PARA ESCRIBIR UNA CLAVE */
+static void     screen_draw_password(const char *title, const char *step); /* PANTALLA PARA ESCRIBIR UNA CLAVE */
 static void     buzzer_stop_if_idle(void);                  /* CALLA EL BUZZER SI YA NO HAY NINGUNA ALARMA */
 static void     lights_set(bool on);                        /* PRENDE O APAGA LAS LUCES (Y LO AVISA) */
 static void     serial_command(const char *line);           /* ATIENDE "hora" Y "fecha" */
@@ -680,7 +684,7 @@ static State_t key_handle(char key)                         /* LA TECLA SEGUN LA
         case 'A': screen = SCREEN_MENU_DOORS;   break;       /* PUERTAS */
         case 'B': screen = SCREEN_MENU_WINDOW;  break;       /* VENTANA */
         case 'C': screen = SCREEN_MENU_LIGHTS;  break;       /* LUCES */
-        default:  screen = SCREEN_NEW_PASSWORD; break;       /* 'D': CAMBIAR LA CLAVE */
+        default:  screen = SCREEN_OLD_PASSWORD; break;       /* 'D': CAMBIAR LA CLAVE (PASO 1: LA ACTUAL) */
         }
         return STATE_SHOW_SCREEN;                            /* DIBUJO EL MENU */
     }
@@ -762,23 +766,50 @@ static State_t key_handle(char key)                         /* LA TECLA SEGUN LA
         }
         return STATE_SHOW_SCREEN;                            /* REDIBUJO */
 
-    case SCREEN_NEW_PASSWORD: /* D: 4 NUMEROS Y # */
-        if (key == '#') {                                    /* CONFIRMAR */
-            if (typed_len == PASSWORD_LEN) {                 /* TIENE LOS 4? */
-                (void)strcpy(password, typed);               /* GUARDO LA CLAVE NUEVA */
-                typed_clear();                               /* BORRO LO ESCRITO */
-                screen = SCREEN_HOME;                        /* VUELVO AL INICIO */
-                message_show("  CLAVE CAMBIADA", "");        /* AVISO POR 3 s */
-                serial_send("CLAVE CAMBIADA\r\n");
-                return STATE_IDLE;                           /* EL MENSAJE YA QUEDO EN PANTALLA */
+    case SCREEN_OLD_PASSWORD:     /* D, PASO 1: CLAVE ACTUAL */
+    case SCREEN_NEW_PASSWORD:     /* D, PASO 2: CLAVE NUEVA */
+    case SCREEN_CONFIRM_PASSWORD: /* D, PASO 3: REPETIR LA NUEVA */
+        if (key != '#') {                                    /* NUMERO O * */
+            if (!typed_add_or_delete(key)) {                 /* * CON NADA ESCRITO = SALIR SIN CAMBIAR NADA */
+                screen = SCREEN_HOME;
             }
+            return STATE_SHOW_SCREEN;                        /* REDIBUJO LOS ASTERISCOS */
+        }
+        if (typed_len < PASSWORD_LEN) {                      /* # SIN LOS 4 NUMEROS */
             message_show(" FALTAN NUMEROS", " (SON 4)");     /* AVISO POR 3 s */
             return STATE_IDLE;
         }
-        if (!typed_add_or_delete(key)) {                     /* * CON NADA ESCRITO = SALIR */
-            screen = SCREEN_HOME;
+        if (screen == SCREEN_OLD_PASSWORD) {                 /* PASO 1: REVISO LA CLAVE ACTUAL */
+            if (strcmp(typed, password) != 0) {              /* NO ES LA ACTUAL? */
+                typed_clear();                               /* BORRO Y LA PIDO OTRA VEZ */
+                message_show(" CLAVE ACTUAL", " INCORRECTA");
+                serial_send("CAMBIO DE CLAVE: LA ACTUAL ES INCORRECTA\r\n");
+                return STATE_IDLE;
+            }
+            typed_clear();                                   /* ERA CORRECTA */
+            screen = SCREEN_NEW_PASSWORD;                    /* PASO 2 */
+            return STATE_SHOW_SCREEN;
         }
-        return STATE_SHOW_SCREEN;                            /* REDIBUJO */
+        if (screen == SCREEN_NEW_PASSWORD) {                 /* PASO 2: GUARDO LA NUEVA (TODAVIA NO LA CAMBIO) */
+            (void)strcpy(new_password, typed);               /* LA GUARDO APARTE */
+            typed_clear();
+            screen = SCREEN_CONFIRM_PASSWORD;                /* PASO 3 */
+            return STATE_SHOW_SCREEN;
+        }
+        if (strcmp(typed, new_password) == 0) {              /* PASO 3: COINCIDE CON LA DEL PASO 2? */
+            (void)strcpy(password, new_password);            /* AHORA SI CAMBIO LA CLAVE */
+            typed_clear();
+            screen = SCREEN_HOME;                            /* VUELVO AL INICIO */
+            screen_draw();                                   /* LO DIBUJO Y EL MENSAJE QUEDA ENCIMA */
+            message_show("  CLAVE CAMBIADA", "");
+            serial_send("CLAVE CAMBIADA\r\n");
+            return STATE_IDLE;
+        }
+        typed_clear();                                       /* NO COINCIDEN: VUELVO AL PASO 2 */
+        screen = SCREEN_NEW_PASSWORD;
+        message_show(" NO COINCIDEN:", " ESCRIBALA DE NUEVO");
+        serial_send("CAMBIO DE CLAVE: LAS CLAVES NUEVAS NO COINCIDEN\r\n");
+        return STATE_IDLE;
 
     case SCREEN_QUESTION: /* PREGUNTA DEL HORARIO: # = SI, * = NO */
         if (key == '#') {                                    /* SI */
@@ -901,11 +932,19 @@ static void screen_draw(void)                               /* DIBUJA LA PANTALL
 
     switch (screen) {                                       /* SEGUN LA PANTALLA */
     case SCREEN_PASSWORD:                                   /* ESCRIBIENDO LA CLAVE */
-        screen_draw_password("INGRESE LA CLAVE", true);
+        screen_draw_password("INGRESE LA CLAVE", NULL);
         break;
 
-    case SCREEN_NEW_PASSWORD:                               /* MENU D */
-        screen_draw_password("D: CLAVE NUEVA", false);
+    case SCREEN_OLD_PASSWORD:                               /* MENU D, PASO 1 */
+        screen_draw_password("D: CLAVE ACTUAL", "PASO 1 DE 3");
+        break;
+
+    case SCREEN_NEW_PASSWORD:                               /* MENU D, PASO 2 */
+        screen_draw_password("D: CLAVE NUEVA", "PASO 2 DE 3");
+        break;
+
+    case SCREEN_CONFIRM_PASSWORD:                           /* MENU D, PASO 3 */
+        screen_draw_password("D: REPITA LA NUEVA", "PASO 3 DE 3");
         break;
 
     case SCREEN_MENU_DOORS:                                 /* MENU A: UNA FILA POR PUERTA */
@@ -1004,12 +1043,12 @@ static void screen_draw_home(void)                          /* PANTALLA DE INICI
 
 /* ---------------------------------------------------------------------------
  * screen_draw_password()
- * QUE HACE : Dibuja la pantalla para escribir una clave (la de entrar o la nueva).
- * COMO     : Titulo, asteriscos por cada numero, intentos (solo la de entrar) y
- *            ayuda de teclas.
+ * QUE HACE : Dibuja la pantalla para escribir una clave (la de entrar o las del menu D).
+ * COMO     : Titulo, asteriscos por cada numero, y en la fila 2 los intentos (si
+ *            step es NULL, o sea la clave de entrar) o el paso del menu D.
  * LA LLAMA : screen_draw().
  * --------------------------------------------------------------------------- */
-static void screen_draw_password(const char *title, bool show_attempts) /* PANTALLA DE CLAVE */
+static void screen_draw_password(const char *title, const char *step) /* PANTALLA DE CLAVE */
 {
     char line[LCD_COLS + 1U];                               /* TEXTO DE UNA FILA */
     char stars[PASSWORD_LEN + 1U];                          /* LOS ASTERISCOS */
@@ -1023,13 +1062,13 @@ static void screen_draw_password(const char *title, bool show_attempts) /* PANTA
     lcd_write_line(0U, title);                              /* FILA 0 */
     (void)snprintf(line, sizeof line, "CLAVE: %s", stars);  /* EJ: "CLAVE: ***" */
     lcd_write_line(1U, line);                               /* FILA 1 */
-    if (show_attempts) {                                    /* SOLO EN LA CLAVE DE ENTRAR */
+    if (step == NULL) {                                     /* CLAVE DE ENTRAR: MUESTRO LOS INTENTOS */
         (void)snprintf(line, sizeof line, "INTENTOS: %u/%u",
                        (unsigned int)failed_attempts, (unsigned int)MAX_ATTEMPTS);
         lcd_write_line(2U, line);
     }
-    else {
-        lcd_write_line(2U, "4 NUMEROS Y #");
+    else {                                                  /* MENU D: EN QUE PASO VOY */
+        lcd_write_line(2U, step);
     }
     lcd_write_line(3U, "#=OK  *=BORRAR");                   /* FILA 3 */
 }
