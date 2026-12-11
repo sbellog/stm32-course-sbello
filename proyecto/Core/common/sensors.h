@@ -2,9 +2,10 @@
  ==============================================================================
  sensors.h - SENSORES DIGITALES DE LA CASA (SALIDA DO DE UN COMPARADOR LM393)
  ==============================================================================
-   Por ahora: sensor de llama en PB5 (EXTI9_5). DO = 0 cuando ve fuego.
-   La EXTI avisa en los dos flancos (cuando aparece y cuando se apaga el
-   fuego) y el cambio solo se acepta si el pin se queda igual 200 ms.
+   Sensor de llama  : PB5 (EXTI9_5). DO = 0 cuando ve fuego.
+   Sensor de lluvia : PD2 (EXTI2).   DO = 0 cuando la placa esta mojada.
+   Cada EXTI avisa en los dos flancos (cuando empieza y cuando se acaba) y el
+   cambio solo se acepta si el pin se queda igual 200 ms.
 
  LO INCLUYEN: app.c
 
@@ -22,8 +23,10 @@
 #include <stdint.h>                     /* TIPOS uint8_t, uint16_t, uint32_t... */
 
 /* ===== FUNCIONES PUBLICAS (EL CODIGO ESTA EN EL .c) ===== */
-void sensors_init(void);                /* CONFIGURA PB5 COMO EXTI EN LOS DOS FLANCOS */
+void sensors_init(void);                /* CONFIGURA PB5 (LLAMA) Y PD2 (LLUVIA) COMO EXTI EN LOS DOS FLANCOS */
 bool sensors_take_flame_change(void);   /* true SI EL SENSOR DE LLAMA CAMBIO Y YA LLEVA 200 ms QUIETO (Y BAJA LA BANDERA) */
 bool sensors_flame_detected(void);      /* true SI EN ESTE MOMENTO EL SENSOR VE FUEGO (PB5 = 0) */
+bool sensors_take_rain_change(void);    /* true SI EL SENSOR DE LLUVIA CAMBIO Y YA LLEVA 200 ms QUIETO (Y BAJA LA BANDERA) */
+bool sensors_rain_detected(void);       /* true SI EN ESTE MOMENTO ESTA LLOVIENDO (PD2 = 0) */
 
 #endif                                  /* FIN DE LA PROTECCION CONTRA DOBLE INCLUSION */

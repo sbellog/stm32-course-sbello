@@ -29,6 +29,8 @@
    Patas con la cara plana al frente: +5 V, salida, GND.
  - Modulo sensor de llama (comparador LM393 con potenciometro), alimentado
    con 3.3 V. Su salida DO vale 0 cuando ve fuego.
+ - Sensor de lluvia FC-37 (placa + modulo LM393 con potenciometro),
+   alimentado con 3.3 V. Su salida DO vale 0 cuando la placa esta mojada.
  - Buzzer activo de 5 V manejado con un transistor 2N2222: base a PA8 con
    1 kohm, emisor a GND, buzzer entre +5 V y el colector, y un diodo en
    paralelo con el buzzer (raya hacia +5 V).
@@ -52,6 +54,7 @@
    PB1  <- columna 4 del teclado (pin 8)   (entrada con pull-up, CN10 pin 24)
    PA0  <- salida del LM35                 (ADC1 canal 0, analogico)
    PB5  <- DO del sensor de llama          (interrupcion externa EXTI9_5, CN10 pin 29)
+   PD2  <- DO del sensor de lluvia         (interrupcion externa EXTI2, CN7 pin 4)
    PA8  -> base del 2N2222 del buzzer      (salida digital, con 1 kohm)
    PC10 -> LED rojo de incendio            (salida digital)
    PC11 -> LED azul de lluvia              (salida digital)
@@ -83,7 +86,7 @@
      common/      : un archivo por periferico (i2c_bus, lcd, rtc, keypad,
                     lm35, sensors, alarm, leds, serial, heartbeat, system). Aqui esta el COMO se maneja
                     cada modulo.
-     app_0_scan ... app_5_llama: etapas de prueba de cada componente.
+     app_0_scan ... app_6_lluvia: etapas de prueba de cada componente.
      app_9_casa   : el programa completo de la casa. Cada una tiene su app.c
                     y se escoge cual se compila con la variable APP en CMake.
  - Las interrupciones solo levantan banderas. La maquina de estados (FSM) de
@@ -93,7 +96,7 @@
  ESTE MAIN ES EL MISMO PARA TODAS LAS ETAPAS DE PRUEBA.
  LO QUE CAMBIA ES EL app.c QUE SE COMPILA, Y ESO SE ESCOGE CON LA VARIABLE
  APP EN CMAKE (.vscode/settings.json): scan, lcd, rtc, teclado, temperatura,
- llama O casa.
+ llama, lluvia O casa.
  ==============================================================================
 */
 #include "stm32f4xx_hal.h"

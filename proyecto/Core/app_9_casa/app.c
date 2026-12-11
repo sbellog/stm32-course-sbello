@@ -24,6 +24,12 @@
  *   - TEMPERATURA ALTA: > 30.0 C SE MARCA "ALTA" EN LA PANTALLA Y SE ABRE LA
  *     VENTANA PARA VENTILAR (MENOS SI HAY INCENDIO). < 29.0 C SE QUITA LA MARCA
  *     Y, SI LA VENTANA LA HABIA ABIERTO LA TEMPERATURA, SE CIERRA SOLA.
+ *   - LLUVIA: SE CIERRAN LA PUERTA PRINCIPAL Y LA VENTANA, SE PRENDE EL LED AZUL
+ *     DE AFUERA Y SE AVISA EN LA PANTALLA. MIENTRAS LLUEVE LA VENTANA NO SE
+ *     ABRE (NI POR TEMPERATURA NI DESDE EL MENU B). SI AL ESCAMPAR SIGUE
+ *     HACIENDO CALOR, LA VENTANA SE VUELVE A ABRIR SOLA.
+ *   - PRIORIDADES: INCENDIO > LLUVIA > TEMPERATURA ALTA. CON FUEGO LA PUERTA SE
+ *     ABRE AUNQUE LLUEVA.
  *   - TERMINAL: "hora HH:MM:SS" Y "fecha DD/MM/AA" PONEN EL RELOJ DEL RTC.
  *
  * TIMERS : TIM10 = LED LD2, TIM9 = BARRIDO DEL TECLADO (2 ms),
@@ -39,6 +45,7 @@
  *   Estado actual          Evento / condicion           Estado siguiente        Accion [ENTER]
  *   ---------------------  ---------------------------  ----------------------  -------------------------------
  *   STATE_IDLE             EV_FLAME_CHANGE              STATE_FLAME_CHECK       -
+ *   STATE_IDLE             EV_RAIN_CHANGE               STATE_RAIN_CHECK        -
  *   STATE_IDLE             EV_SERIAL_LINE               STATE_SERIAL_COMMAND    -
  *   STATE_IDLE             EV_KEYPAD_TICK               STATE_KEYPAD_SCAN       -
  *   STATE_IDLE             EV_BLINK_TICK (alguna alarma) STATE_BUZZER_STEP      -
@@ -50,6 +57,11 @@
  *   STATE_FLAME_CHECK      nada cambio                  STATE_IDLE              leer el sensor
  *   STATE_FIRE_START       (incondicional)              STATE_SHOW_SCREEN       alarma, LED rojo, abre puerta, cierra ventana
  *   STATE_FIRE_END         (incondicional)              STATE_SHOW_SCREEN       apaga alarma de fuego
+ *   STATE_RAIN_CHECK       llueve y no llovia           STATE_RAIN_START        leer el sensor
+ *   STATE_RAIN_CHECK       no llueve y llovia           STATE_RAIN_END          leer el sensor
+ *   STATE_RAIN_CHECK       nada cambio                  STATE_IDLE              leer el sensor
+ *   STATE_RAIN_START       (incondicional)              STATE_IDLE              LED azul, cierra puerta y ventana
+ *   STATE_RAIN_END         (incondicional)              STATE_SHOW_SCREEN       apaga LED azul, ventana por calor
  *   STATE_KEYPAD_SCAN      hay tecla nueva (sin fuego)  STATE_KEY_PRESSED       un paso del barrido
  *   STATE_KEYPAD_SCAN      no hay tecla                 STATE_IDLE              un paso del barrido
  *   STATE_KEY_PRESSED      # en la pantalla de clave    STATE_CHECK_PASSWORD    -
@@ -103,6 +115,9 @@ typedef enum {                                              /* LISTA DE ESTADOS 
     STATE_FLAME_CHECK,      /* LEE EL SENSOR DE LLAMA */
     STATE_FIRE_START,       /* EMPEZO UN INCENDIO */
     STATE_FIRE_END,         /* SE APAGO EL FUEGO */
+    STATE_RAIN_CHECK,       /* LEE EL SENSOR DE LLUVIA */
+    STATE_RAIN_START,       /* EMPEZO A LLOVER */
+    STATE_RAIN_END,         /* DEJO DE LLOVER */
     STATE_KEYPAD_SCAN,      /* UN PASO DEL BARRIDO DEL TECLADO */
     STATE_KEY_PRESSED,      /* ATIENDE UNA TECLA */
     STATE_CHECK_PASSWORD,   /* COMPARA LA CLAVE */
@@ -122,6 +137,7 @@ typedef enum {                                              /* LISTA DE ESTADOS 
 typedef enum {                                              /* LISTA DE EVENTOS */
     EV_NONE,                /* NO HA OCURRIDO NADA */
     EV_FLAME_CHANGE,        /* EL SENSOR DE LLAMA CAMBIO Y YA ESTA QUIETO */
+    EV_RAIN_CHANGE,         /* EL SENSOR DE LLUVIA CAMBIO Y YA ESTA QUIETO */
     EV_SERIAL_LINE,         /* LLEGO UNA LINEA POR LA TERMINAL */
     EV_KEYPAD_TICK,         /* EL TIM9 AVISO: TOCA LEER UNA FILA DEL TECLADO */
     EV_BLINK_TICK,          /* EL TIM11 AVISO (250 ms) */
@@ -180,6 +196,7 @@ static uint8_t last_question_hour = 0xFFU;                  /* HORA DE LA ULTIMA
 /* ALARMAS */
 static bool fire_on = false;                                /* HAY INCENDIO */
 static bool intruder_on = false;                            /* HAY ALARMA DE INTRUSO (3 INTENTOS) */
+static bool rain_on = false;                                /* ESTA LLOVIENDO */
 static bool beep_on = false;                                /* PARTE DEL PITIDO RAPIDO DEL INCENDIO */
 static uint8_t beep_step = 0U;                              /* CASILLA DEL RITMO DEL INTRUSO */
 /* RITMO DEL INTRUSO: CADA CASILLA DURA 250 ms. BIP - SILENCIO - BIP - SILENCIO LARGO */
@@ -254,6 +271,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
     Event_t current_event = EV_NONE;        /* EVENTO QUE SE EVALUA EN ESTA PASADA */
     char key = KEYPAD_NO_KEY;               /* TECLA QUE DEVUELVE EL BARRIDO */
     bool flame_now = false;                 /* LO QUE LEE EL SENSOR DE LLAMA */
+    bool rain_now = false;                  /* LO QUE LEE EL SENSOR DE LLUVIA */
     char line[LCD_COLS + 1U];               /* TEXTO DE UNA FILA DE LA LCD */
 
     /* SAFEGUARD: VALIDA EL ESTADO ANTES DE USARLO, SI ESTA FUERA DE RANGO SE RECUPERA CON STATE_ERROR */
@@ -271,6 +289,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
         current_event = get_next_event();                   /* [DO]: LEO LAS BANDERAS, A LO SUMO UN EVENTO */
         switch (current_event) {                            /* SEGUN EL EVENTO, ESCOJO EL SIGUIENTE ESTADO */
         case EV_FLAME_CHANGE:    current_state = STATE_FLAME_CHECK;    break; /* EL SENSOR DE LLAMA CAMBIO */
+        case EV_RAIN_CHANGE:     current_state = STATE_RAIN_CHECK;     break; /* EL SENSOR DE LLUVIA CAMBIO */
         case EV_SERIAL_LINE:     current_state = STATE_SERIAL_COMMAND; break; /* LLEGO UN COMANDO */
         case EV_KEYPAD_TICK:     current_state = STATE_KEYPAD_SCAN;    break; /* TOCA LEER UNA FILA */
         case EV_BLINK_TICK:      current_state = STATE_BUZZER_STEP;    break; /* RITMO DEL BUZZER */
@@ -327,6 +346,55 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
             state_entry_flag = 0U;                          /* [ENTER] YA CORRIO */
         }
         current_state = STATE_SHOW_SCREEN;                  /* TRANSICION INCONDICIONAL: VOLVER A LA PANTALLA */
+        state_entry_flag = 1U;                              /* AL LLEGAR, SU [ENTER] CORRE UNA VEZ */
+        break;
+
+    /* ---------- LLUVIA ---------- */
+    case STATE_RAIN_CHECK: /* LEER EL SENSOR DE LLUVIA */
+        rain_now = sensors_rain_detected();                 /* SALIDA DO EN 0 -> PLACA MOJADA */
+        state_entry_flag = 0U;                              /* [ENTER] YA CORRIO */
+        if (rain_now && (!rain_on)) {                       /* LLUEVE Y ANTES NO */
+            current_state = STATE_RAIN_START;               /* SIGUIENTE ESTADO: EMPEZO A LLOVER */
+        }
+        else if ((!rain_now) && rain_on) {                  /* NO LLUEVE Y ANTES SI */
+            current_state = STATE_RAIN_END;                 /* SIGUIENTE ESTADO: ESCAMPO */
+        }
+        else {                                              /* SIGUE IGUAL (UNA GOTA O UN REBOTE) */
+            current_state = STATE_IDLE;                     /* VUELVO A ESPERAR */
+        }
+        state_entry_flag = 1U;                              /* AL LLEGAR, SU [ENTER] CORRE UNA VEZ */
+        break;
+
+    case STATE_RAIN_START: /* EMPEZO A LLOVER */
+        if (state_entry_flag) {                             /* [ENTER]: SOLO LA PRIMERA PASADA */
+            rain_on = true;                                 /* ESTA LLOVIENDO */
+            leds_rain_set(true);                            /* LED AZUL DE AFUERA */
+            window_open = false;                            /* CIERRO LA VENTANA (DESPUES: SERVO) */
+            window_by_temp = false;                         /* YA NO LA MANEJA LA TEMPERATURA */
+            if (!fire_on) {                                 /* CON INCENDIO LA PUERTA SIGUE ABIERTA PARA EVACUAR */
+                door_open[DOOR_MAIN] = false;               /* CIERRO LA PUERTA PRINCIPAL (DESPUES: SERVO) */
+                message_show("  !!  LLUVIA  !!", "PUERTA Y VENT CERRAD"); /* AVISO POR 3 s */
+            }
+            serial_send("ALERTA: LLUVIA. PUERTA PRINCIPAL Y VENTANA CERRADAS\r\n"); /* AVISO */
+            state_entry_flag = 0U;                          /* [ENTER] YA CORRIO */
+        }
+        current_state = STATE_IDLE;                         /* TRANSICION INCONDICIONAL: A ESPERAR */
+        state_entry_flag = 1U;                              /* AL LLEGAR, SU [ENTER] CORRE UNA VEZ */
+        break;
+
+    case STATE_RAIN_END: /* DEJO DE LLOVER */
+        if (state_entry_flag) {                             /* [ENTER]: SOLO LA PRIMERA PASADA */
+            rain_on = false;                                /* YA NO LLUEVE */
+            leds_rain_set(false);                           /* APAGO EL LED AZUL */
+            serial_send("YA NO LLUEVE\r\n");                /* AVISO */
+            if (temp_high && (!fire_on) && (!window_open)) { /* SIGUE HACIENDO CALOR? */
+                window_open = true;                         /* VUELVO A ABRIR LA VENTANA PARA VENTILAR */
+                window_by_temp = true;                      /* LA ABRIO LA TEMPERATURA */
+                serial_send("VENTANA ABIERTA PARA VENTILAR\r\n");
+            }
+            state_entry_flag = 0U;                          /* [ENTER] YA CORRIO */
+        }
+        current_state = STATE_SHOW_SCREEN;                  /* TRANSICION INCONDICIONAL: REDIBUJAR */
         state_entry_flag = 1U;                              /* AL LLEGAR, SU [ENTER] CORRE UNA VEZ */
         break;
 
@@ -450,7 +518,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
             if ((!temp_high) && (temp_x10 > TEMP_HIGH_X10)) { /* PASO DE 30.0 C? */
                 temp_high = true;                           /* TEMPERATURA ALTA */
                 serial_send("ALERTA: TEMPERATURA ALTA\r\n"); /* AVISO (SE VE EN LA PANTALLA DE INICIO) */
-                if ((!window_open) && (!fire_on)) {         /* VENTANA CERRADA Y SIN INCENDIO? (CON FUEGO NO SE ABRE) */
+                if ((!window_open) && (!fire_on) && (!rain_on)) { /* VENTANA CERRADA, SIN FUEGO Y SIN LLUVIA? */
                     window_open = true;                     /* LA ABRO PARA VENTILAR (DESPUES: SERVO) */
                     window_by_temp = true;                  /* ANOTO QUE LA ABRIO LA TEMPERATURA */
                     serial_send("VENTANA ABIERTA PARA VENTILAR\r\n");
@@ -550,7 +618,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
 /* ---------------------------------------------------------------------------
  * get_next_event()
  * QUE HACE : Revisa las banderas y los tiempos y devuelve A LO SUMO un evento.
- * COMO     : En orden de importancia: fuego, terminal, teclado, buzzer,
+ * COMO     : En orden de importancia: fuego, lluvia, terminal, teclado, buzzer,
  *            temperatura, segundo y fin de mensaje.
  * LA LLAMA : STATE_IDLE en app_loop().
  * --------------------------------------------------------------------------- */
@@ -559,23 +627,26 @@ static Event_t get_next_event(void)                         /* CONVIERTE BANDERA
     if (sensors_take_flame_change()) {                       /* 1. EL SENSOR DE LLAMA CAMBIO (YA SIN REBOTE) */
         return EV_FLAME_CHANGE;
     }
-    if (serial_get_line(rx_line, sizeof rx_line)) {          /* 2. LLEGO UNA LINEA COMPLETA POR LA TERMINAL */
+    if (sensors_take_rain_change()) {                        /* 2. EL SENSOR DE LLUVIA CAMBIO (YA SIN REBOTE) */
+        return EV_RAIN_CHANGE;
+    }
+    if (serial_get_line(rx_line, sizeof rx_line)) {          /* 3. LLEGO UNA LINEA COMPLETA POR LA TERMINAL */
         return EV_SERIAL_LINE;
     }
-    if (keypad_take_tick()) {                                /* 3. EL TIM9 AVISO (CADA 2 ms) */
+    if (keypad_take_tick()) {                                /* 4. EL TIM9 AVISO (CADA 2 ms) */
         return EV_KEYPAD_TICK;
     }
-    if (alarm_take_tick()) {                                 /* 4. EL TIM11 AVISO (CADA 250 ms) */
+    if (alarm_take_tick()) {                                 /* 5. EL TIM11 AVISO (CADA 250 ms) */
         return EV_BLINK_TICK;
     }
-    if (lm35_take_ready()) {                                 /* 5. EL DMA LLENO 50 MUESTRAS (CADA 0.5 s) */
+    if (lm35_take_ready()) {                                 /* 6. EL DMA LLENO 50 MUESTRAS (CADA 0.5 s) */
         return EV_TEMP_READY;
     }
-    if ((HAL_GetTick() - second_start) >= T_SECOND_MS) {     /* 6. PASO UN SEGUNDO */
+    if ((HAL_GetTick() - second_start) >= T_SECOND_MS) {     /* 7. PASO UN SEGUNDO */
         second_start += T_SECOND_MS;                         /* EL SIGUIENTE SEGUNDO EMPIEZA AQUI */
         return EV_SECOND_TICK;
     }
-    if (message_active && ((HAL_GetTick() - message_start) >= T_MESSAGE_MS)) { /* 7. YA PASARON LOS 3 s DEL MENSAJE */
+    if (message_active && ((HAL_GetTick() - message_start) >= T_MESSAGE_MS)) { /* 8. YA PASARON LOS 3 s DEL MENSAJE */
         message_active = false;                              /* EL MENSAJE SE ACABO */
         return EV_MESSAGE_TIMEOUT;
     }
@@ -650,6 +721,10 @@ static State_t key_handle(char key)                         /* LA TECLA SEGUN LA
         return STATE_SHOW_SCREEN;                            /* REDIBUJO (SE VE EL ESTADO NUEVO) */
 
     case SCREEN_MENU_WINDOW: /* B: 1 ABRE, 2 CIERRA */
+        if ((key == '1') && rain_on) {                       /* ABRIR MIENTRAS LLUEVE? */
+            message_show(" ESTA LLOVIENDO:", " VENTANA BLOQUEADA");   /* NO LA ABRO */
+            return STATE_IDLE;
+        }
         if (key == '1') {                                    /* ABRIR */
             window_open = true;                              /* (DESPUES: SERVO) */
             window_by_temp = false;                          /* LA ABRIO LA PERSONA: LA TEMPERATURA YA NO LA CIERRA */
@@ -879,7 +954,7 @@ static void screen_draw(void)                               /* DIBUJA LA PANTALL
  * screen_draw_home()
  * QUE HACE : Dibuja la pantalla de inicio.
  * COMO     : Fila 0 fecha y hora; fila 1 temperatura y luces; fila 2 puerta y ventana;
- *            fila 3 alarma de intruso o ayuda de teclas.
+ *            fila 3 alarma de intruso, lluvia o ayuda de teclas.
  * LA LLAMA : screen_draw() y STATE_CLOCK_UPDATE (cada segundo).
  * --------------------------------------------------------------------------- */
 static void screen_draw_home(void)                          /* PANTALLA DE INICIO */
@@ -915,6 +990,9 @@ static void screen_draw_home(void)                          /* PANTALLA DE INICI
 
     if (intruder_on) {                                      /* ALARMA DE INTRUSO? */
         lcd_write_line(3U, "!! ALARMA INTRUSO !!");
+    }
+    else if (rain_on) {                                     /* LLUEVE */
+        lcd_write_line(3U, session_open ? "LLUVIA    A-D=MENU" : "LLUVIA: TODO CERRADO");
     }
     else if (session_open) {                                /* YA PUSO LA CLAVE */
         lcd_write_line(3U, "A-D=MENU    *=SALIR");
