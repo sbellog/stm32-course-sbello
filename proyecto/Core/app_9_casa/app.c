@@ -16,8 +16,8 @@
  *       D = CAMBIAR LA CLAVE EN 3 PASOS: CLAVE ACTUAL, CLAVE NUEVA Y REPETIR
  *           LA NUEVA (CADA UNA CON 4 NUMEROS Y #)
  *       * = SALIR A LA PANTALLA DE INICIO
- *     POR AHORA LAS PUERTAS Y LA VENTANA SOLO CAMBIAN DE ESTADO EN LA PANTALLA
- *     (LOS SERVOS SE CONECTAN DESPUES).
+ *     LAS 3 PUERTAS Y LA VENTANA SE MUEVEN CON SERVOS (PWM DEL TIM3): CADA VEZ
+ *     QUE CAMBIA SU ESTADO, door_set() O window_set() MUEVEN EL SERVO.
  *   - LUCES BLANCAS: UNA EN LA SALA (PB6), UNA EN LA HABITACION 1 (PA11) Y UNA
  *     EN LA HABITACION 2 (PA12), CADA UNA CON SU 2N2222. EN MODO MANUAL SE
  *     PRENDEN Y APAGAN UNA POR UNA (O TODAS) DESDE EL MENU C; EN MODO
@@ -41,7 +41,8 @@
  *   - TERMINAL: "hora HH:MM:SS" Y "fecha DD/MM/AA" PONEN EL RELOJ DEL RTC.
  *
  * TIMERS : TIM10 = LED LD2, TIM9 = BARRIDO DEL TECLADO (2 ms),
- *          TIM11 = RITMO DEL BUZZER (250 ms), TIM2 = DISPARO DEL ADC (100 Hz).
+ *          TIM11 = RITMO DEL BUZZER (250 ms), TIM2 = DISPARO DEL ADC (100 Hz),
+ *          TIM3 = PWM DE LOS 4 SERVOS (50 Hz, SIN INTERRUPCION).
  *
  * ===================== FSM ===================== *
  *
@@ -104,6 +105,7 @@
 #include "sensors.h"
 #include "alarm.h"
 #include "leds.h"
+#include "servo.h"
 
 /* ================= CONSTANTES ================= */
 #define PASSWORD_LEN        4U      /* LA CLAVE ES DE 4 NUMEROS EXACTOS */
@@ -239,6 +241,8 @@ static void     buzzer_stop_if_idle(void);                  /* CALLA EL BUZZER S
 static void     lights_set(bool on);                        /* PRENDE O APAGA LAS TRES LUCES (Y LO AVISA) */
 static void     light_toggle(light_t light);                /* CAMBIA UNA LUZ: PRENDIDA <-> APAGADA (Y LO AVISA) */
 static uint8_t  lights_count(void);                         /* CUANTAS LUCES ESTAN PRENDIDAS (0 A 3) */
+static void     door_set(uint8_t door, bool open);          /* ABRE O CIERRA UNA PUERTA (ESTADO + SERVO) */
+static void     window_set(bool open);                      /* ABRE O CIERRA LA VENTANA (ESTADO + SERVO) */
 static void     serial_command(const char *line);           /* ATIENDE "hora" Y "fecha" */
 static const char *open_text(bool open);                    /* "ABIE" O "CERR" */
 
@@ -268,6 +272,7 @@ void app_init(void)                                         /* SE LLAMA UNA SOLA
     keypad_init();                                           /* FILAS Y COLUMNAS DEL TECLADO, TIM9 CADA 2 ms */
     lm35_init();                                             /* ADC1 (PA0) + DMA2 + TIM2 A 100 Hz */
     sensors_init();                                          /* LLAMA, LLUVIA Y LDR CON EXTI EN LOS DOS FLANCOS */
+    servo_init();                                            /* TIM3 A 50 Hz: LAS 3 PUERTAS Y LA VENTANA ARRANCAN CERRADAS */
     typed_clear();                                           /* NADA ESCRITO */
     rtc_ok = rtc_read(&now);                                 /* PRIMERA LECTURA DEL RELOJ */
     second_start = HAL_GetTick();                            /* EMPIEZO A CONTAR LOS SEGUNDOS */
@@ -346,8 +351,8 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
             beep_on = true;                                 /* EMPIEZO SONANDO */
             alarm_buzzer_set(true);                         /* BUZZER (EL TIM11 LO HACE PITAR RAPIDO) */
             leds_fire_set(true);                            /* LED ROJO DE AFUERA */
-            door_open[DOOR_MAIN] = true;                    /* ABRO LA PUERTA PRINCIPAL PARA EVACUAR (DESPUES: SERVO) */
-            window_open = false;                            /* CIERRO LA VENTANA: MAS AIRE AVIVA EL FUEGO (DESPUES: SERVO) */
+            door_set(DOOR_MAIN, true);                      /* ABRO LA PUERTA PRINCIPAL PARA EVACUAR (SERVO 1) */
+            window_set(false);                              /* CIERRO LA VENTANA: MAS AIRE AVIVA EL FUEGO (SERVO 4) */
             window_by_temp = false;                         /* LA TEMPERATURA YA NO MANDA SOBRE LA VENTANA */
             message_active = false;                         /* CUALQUIER MENSAJE QUEDA TAPADO */
             serial_send("ALERTA: INCENDIO. PUERTA ABIERTA, VENTANA CERRADA\r\n"); /* AVISO POR LA TERMINAL */
@@ -389,10 +394,10 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
         if (state_entry_flag) {                             /* [ENTER]: SOLO LA PRIMERA PASADA */
             rain_on = true;                                 /* ESTA LLOVIENDO */
             leds_rain_set(true);                            /* LED AZUL DE AFUERA */
-            window_open = false;                            /* CIERRO LA VENTANA (DESPUES: SERVO) */
+            window_set(false);                              /* CIERRO LA VENTANA (SERVO 4) */
             window_by_temp = false;                         /* YA NO LA MANEJA LA TEMPERATURA */
             if (!fire_on) {                                 /* CON INCENDIO LA PUERTA SIGUE ABIERTA PARA EVACUAR */
-                door_open[DOOR_MAIN] = false;               /* CIERRO LA PUERTA PRINCIPAL (DESPUES: SERVO) */
+                door_set(DOOR_MAIN, false);                 /* CIERRO LA PUERTA PRINCIPAL (SERVO 1) */
                 message_show("  !!  LLUVIA  !!", "PUERTA Y VENT CERRAD"); /* AVISO POR 3 s */
             }
             serial_send("ALERTA: LLUVIA. PUERTA PRINCIPAL Y VENTANA CERRADAS\r\n"); /* AVISO */
@@ -408,7 +413,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
             leds_rain_set(false);                           /* APAGO EL LED AZUL */
             serial_send("YA NO LLUEVE\r\n");                /* AVISO */
             if (temp_high && (!fire_on) && (!window_open)) { /* SIGUE HACIENDO CALOR? */
-                window_open = true;                         /* VUELVO A ABRIR LA VENTANA PARA VENTILAR */
+                window_set(true);                           /* VUELVO A ABRIR LA VENTANA PARA VENTILAR (SERVO 4) */
                 window_by_temp = true;                      /* LA ABRIO LA TEMPERATURA */
                 serial_send("VENTANA ABIERTA PARA VENTILAR\r\n");
             }
@@ -463,7 +468,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
                 buzzer_stop_if_idle();                      /* CALLO EL BUZZER */
                 serial_send("ALARMA DE INTRUSO APAGADA\r\n"); /* AVISO */
             }
-            door_open[DOOR_MAIN] = true;                    /* ABRO LA PUERTA PRINCIPAL (DESPUES: SERVO) */
+            door_set(DOOR_MAIN, true);                      /* ABRO LA PUERTA PRINCIPAL (SERVO 1) */
             session_open = true;                            /* YA SE PUEDE ENTRAR A LOS MENUS */
             screen = SCREEN_HOME;                           /* VUELVO AL INICIO... */
             screen_draw();                                  /* ...LO DIBUJO Y EL MENSAJE QUEDA ENCIMA (FILAS 1 Y 2) */
@@ -539,7 +544,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
                 temp_high = true;                           /* TEMPERATURA ALTA */
                 serial_send("ALERTA: TEMPERATURA ALTA\r\n"); /* AVISO (SE VE EN LA PANTALLA DE INICIO) */
                 if ((!window_open) && (!fire_on) && (!rain_on)) { /* VENTANA CERRADA, SIN FUEGO Y SIN LLUVIA? */
-                    window_open = true;                     /* LA ABRO PARA VENTILAR (DESPUES: SERVO) */
+                    window_set(true);                       /* LA ABRO PARA VENTILAR (SERVO 4) */
                     window_by_temp = true;                  /* ANOTO QUE LA ABRIO LA TEMPERATURA */
                     serial_send("VENTANA ABIERTA PARA VENTILAR\r\n");
                 }
@@ -548,7 +553,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
                 temp_high = false;                          /* TEMPERATURA NORMAL */
                 serial_send("TEMPERATURA NORMAL\r\n");      /* AVISO */
                 if (window_by_temp && (!fire_on)) {         /* LA HABIA ABIERTO LA TEMPERATURA (Y NO HAY FUEGO)? */
-                    window_open = false;                    /* LA CIERRO OTRA VEZ */
+                    window_set(false);                      /* LA CIERRO OTRA VEZ (SERVO 4) */
                     window_by_temp = false;                 /* YA NO ESTA ABIERTA POR TEMPERATURA */
                     serial_send("VENTANA CERRADA (TEMPERATURA NORMAL)\r\n");
                 }
@@ -750,7 +755,7 @@ static State_t key_handle(char key)                         /* LA TECLA SEGUN LA
 
     case SCREEN_MENU_DOORS: /* A: 1, 2 O 3 ABRE O CIERRA ESA PUERTA */
         if ((key >= '1') && (key <= '3')) {                  /* NUMERO DE PUERTA VALIDO? */
-            door_open[n - 1U] = !door_open[n - 1U];          /* SI ESTABA ABIERTA LA CIERRO Y AL REVES (DESPUES: SERVO) */
+            door_set(n - 1U, !door_open[n - 1U]);            /* SI ESTABA ABIERTA LA CIERRO Y AL REVES (SU SERVO) */
             (void)snprintf(msg, sizeof msg, "PUERTA %u %s\r\n", (unsigned int)n,
                            door_open[n - 1U] ? "ABIERTA" : "CERRADA");
             serial_send(msg);                                /* AVISO */
@@ -766,12 +771,12 @@ static State_t key_handle(char key)                         /* LA TECLA SEGUN LA
             return STATE_IDLE;
         }
         if (key == '1') {                                    /* ABRIR */
-            window_open = true;                              /* (DESPUES: SERVO) */
+            window_set(true);                                /* SERVO 4 */
             window_by_temp = false;                          /* LA ABRIO LA PERSONA: LA TEMPERATURA YA NO LA CIERRA */
             serial_send("VENTANA ABIERTA\r\n");
         }
         else if (key == '2') {                               /* CERRAR */
-            window_open = false;
+            window_set(false);                               /* SERVO 4 */
             window_by_temp = false;                          /* LA CERRO LA PERSONA */
             serial_send("VENTANA CERRADA\r\n");
         }
@@ -956,6 +961,45 @@ static uint8_t lights_count(void)                           /* CUANTAS PRENDIDAS
         }
     }
     return count;                                           /* RESULTADO */
+}
+
+/* ---------------------------------------------------------------------------
+ * door_set()
+ * QUE HACE : Abre o cierra una puerta.
+ * COMO     : Guarda el estado y mueve su servo (puerta 0 = servo 1 principal,
+ *            1 = servo 2 habitacion 1, 2 = servo 3 habitacion 2) con
+ *            servo_open() o servo_close(), que usan los pulsos calibrados.
+ * LA LLAMA : Incendio, lluvia, clave correcta y menu A.
+ * --------------------------------------------------------------------------- */
+static void door_set(uint8_t door, bool open)               /* UNA PUERTA */
+{
+    if (door >= NUM_DOORS) {                                /* NUMERO DE PUERTA INVALIDO? */
+        return;                                             /* NO HAGO NADA */
+    }
+    door_open[door] = open;                                 /* GUARDO EL ESTADO (LO MUESTRA LA PANTALLA) */
+    if (open) {
+        servo_open((servo_t)door);                          /* EL ORDEN DE servo_t ES EL MISMO DE LAS PUERTAS */
+    }
+    else {
+        servo_close((servo_t)door);
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * window_set()
+ * QUE HACE : Abre o cierra la ventana de la sala.
+ * COMO     : Guarda el estado y mueve el servo 4.
+ * LA LLAMA : Incendio, lluvia, temperatura y menu B.
+ * --------------------------------------------------------------------------- */
+static void window_set(bool open)                           /* LA VENTANA */
+{
+    window_open = open;                                     /* GUARDO EL ESTADO */
+    if (open) {
+        servo_open(SERVO_WINDOW);                           /* SERVO 4 A "ABIERTO" */
+    }
+    else {
+        servo_close(SERVO_WINDOW);                          /* SERVO 4 A "CERRADO" */
+    }
 }
 
 /* ---------------------------------------------------------------------------
