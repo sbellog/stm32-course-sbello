@@ -5,8 +5,8 @@
  * QUE SE PRUEBA:
  *   1. QUE LA EXTI DE LA LDR (PB10) AVISE CUANDO SE OSCURECE Y CUANDO VUELVE
  *      LA LUZ (SE PRUEBA TAPANDO LA LDR CON UN DEDO Y DESTAPANDOLA).
- *   2. OSCURO (1 s SEGUIDO): SE PRENDEN LAS LUCES BLANCAS (PB6 -> 2N2222) Y LA
- *      LCD Y LA TERMINAL LO MUESTRAN.
+ *   2. OSCURO (1 s SEGUIDO): SE PRENDEN LAS TRES LUCES BLANCAS (PB6, PA11 Y
+ *      PA12, CADA UNA CON SU 2N2222) Y LA LCD Y LA TERMINAL LO MUESTRAN.
  *   3. CON LUZ (1 s SEGUIDO): SE APAGAN LAS LUCES.
  *   EL POTENCIOMETRO AZUL DEL MODULO AJUSTA CON CUANTA LUZ CAMBIA: CON LA LUZ
  *   DEL CUARTO EL LED DEL MODULO DEBE ESTAR PRENDIDO, Y AL TAPAR LA LDR SE
@@ -82,7 +82,7 @@ void app_init(void)                                         /* SE LLAMA UNA SOLA
     lcd_write_line(1U, "AFUERA: DIA");                       /* FILA 1: COMO ARRANCA (LA PRIMERA LECTURA LLEGA EN 1 s) */
     lcd_write_line(2U, "LUCES: OFF");                        /* FILA 2: LUCES APAGADAS */
     lcd_write_line(3U, "TAPE LA LDR");                       /* FILA 3: QUE HACER PARA PROBAR */
-    leds_init();                                             /* LEDS COMO SALIDAS, TODO APAGADO (PB6 = 0) */
+    leds_init();                                             /* LEDS COMO SALIDAS, TODO APAGADO (LUCES EN 0) */
     sensors_init();                                          /* PB10 (LDR), PD2 (LLUVIA) Y PB5 (LLAMA) CON EXTI */
     current_state = STATE_IDLE;                              /* LA FSM ARRANCA EN REPOSO */
     state_entry_flag = 1U;                                   /* PARA QUE EL [ENTER] DE IDLE CORRA */
@@ -138,7 +138,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
     case STATE_NIGHT: /* SE OSCURECIO */
         if (state_entry_flag) {                             /* [ENTER]: SOLO LA PRIMERA PASADA */
             lights_on = true;                               /* LAS LUCES QUEDAN PRENDIDAS */
-            leds_white_set(true);                           /* PB6 = 1: EL 2N2222 CONDUCE Y PRENDEN LOS LEDS BLANCOS */
+            leds_white_set(true);                           /* LOS TRES PINES EN 1: CADA 2N2222 CONDUCE Y PRENDE SU LED */
             lcd_write_line(1U, "AFUERA: NOCHE");            /* FILA 1: ESTA OSCURO */
             lcd_write_line(2U, "LUCES: ON");                /* FILA 2: LUCES PRENDIDAS */
             serial_send("OSCURO: LUCES PRENDIDAS\r\n");     /* AVISO POR LA TERMINAL */
@@ -151,7 +151,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
     case STATE_DAY: /* VOLVIO LA LUZ */
         if (state_entry_flag) {                             /* [ENTER]: SOLO LA PRIMERA PASADA */
             lights_on = false;                              /* LAS LUCES QUEDAN APAGADAS */
-            leds_white_set(false);                          /* PB6 = 0: EL 2N2222 NO CONDUCE Y SE APAGAN */
+            leds_white_set(false);                          /* LOS TRES PINES EN 0: LOS 2N2222 NO CONDUCEN Y SE APAGAN */
             lcd_write_line(1U, "AFUERA: DIA");              /* FILA 1: HAY LUZ */
             lcd_write_line(2U, "LUCES: OFF");               /* FILA 2: LUCES APAGADAS */
             serial_send("HAY LUZ: LUCES APAGADAS\r\n");     /* AVISO POR LA TERMINAL */

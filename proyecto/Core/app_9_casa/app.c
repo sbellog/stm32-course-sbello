@@ -11,12 +11,19 @@
  *   - MENUS (SOLO DESPUES DE PONER LA CLAVE; SE CIERRAN SOLOS A LOS 30 s SIN TECLAS):
  *       A = PUERTAS (1 PRINCIPAL, 2 HABITACION 1, 3 HABITACION 2: ABRE O CIERRA)
  *       B = VENTANA (1 ABRIR, 2 CERRAR)
- *       C = LUCES   (1 PRENDER, 2 APAGAR, 3 AUTOMATICO CON EL LDR, 4 POR HORARIO)
+ *       C = LUCES   (1 SALA, 2 HABITACION 1, 3 HABITACION 2: PRENDE O APAGA ESA;
+ *                    4 TODAS; 5 AUTOMATICO CON LA LDR; 6 POR HORARIO)
  *       D = CAMBIAR LA CLAVE EN 3 PASOS: CLAVE ACTUAL, CLAVE NUEVA Y REPETIR
  *           LA NUEVA (CADA UNA CON 4 NUMEROS Y #)
  *       * = SALIR A LA PANTALLA DE INICIO
- *     POR AHORA LAS PUERTAS, LA VENTANA Y LAS LUCES SOLO CAMBIAN DE ESTADO EN LA
- *     PANTALLA; LOS SERVOS, EL LDR Y LOS LEDS BLANCOS SE CONECTAN DESPUES.
+ *     POR AHORA LAS PUERTAS Y LA VENTANA SOLO CAMBIAN DE ESTADO EN LA PANTALLA
+ *     (LOS SERVOS SE CONECTAN DESPUES).
+ *   - LUCES BLANCAS: UNA EN LA SALA (PB6), UNA EN LA HABITACION 1 (PA11) Y UNA
+ *     EN LA HABITACION 2 (PA12), CADA UNA CON SU 2N2222. EN MODO MANUAL SE
+ *     PRENDEN Y APAGAN UNA POR UNA (O TODAS) DESDE EL MENU C; EN MODO
+ *     AUTOMATICO LAS TRES SIGUEN A LA FOTORESISTENCIA (LDR, PB10): OSCURO =
+ *     PRENDIDAS, CON LUZ = APAGADAS; EN MODO HORARIO LAS TRES SIGUEN LAS
+ *     PREGUNTAS DE LAS 6 PM Y LAS 6 AM.
  *   - LUCES POR HORARIO: A LAS 6:00 PM PREGUNTA "PRENDER LAS LUCES?" Y A LAS
  *     6:00 AM "APAGAR LAS LUCES?". SE RESPONDE CON # = SI, * = NO.
  *   - INCENDIO (PRIORIDAD MAS ALTA): TAPA TODO, BUZZER RAPIDO, LED ROJO, ABRE LA
@@ -51,6 +58,7 @@
  *   STATE_IDLE             EV_KEYPAD_TICK               STATE_KEYPAD_SCAN       -
  *   STATE_IDLE             EV_BLINK_TICK (alguna alarma) STATE_BUZZER_STEP      -
  *   STATE_IDLE             EV_TEMP_READY                STATE_TEMP_UPDATE       -
+ *   STATE_IDLE             EV_LIGHT_CHANGE              STATE_LIGHT_CHECK       -
  *   STATE_IDLE             EV_SECOND_TICK               STATE_CLOCK_UPDATE      -
  *   STATE_IDLE             EV_MESSAGE_TIMEOUT           STATE_SHOW_SCREEN       -
  *   STATE_FLAME_CHECK      hay fuego y no habia         STATE_FIRE_START        leer el sensor
@@ -75,6 +83,8 @@
  *   STATE_INTRUDER_ALARM   (incondicional)              STATE_IDLE              mensaje, RGB magenta, buzzer
  *   STATE_BUZZER_STEP      (incondicional)              STATE_IDLE              siguiente paso del ritmo
  *   STATE_TEMP_UPDATE      (incondicional)              STATE_IDLE              promedio, alarma de 30 C y ventana
+ *   STATE_LIGHT_CHECK      en el menu C                 STATE_SHOW_SCREEN       leer la LDR, luces si es automatico
+ *   STATE_LIGHT_CHECK      en otra pantalla             STATE_IDLE              leer la LDR, luces si es automatico
  *   STATE_CLOCK_UPDATE     es hora de preguntar         STATE_SHOW_SCREEN       leer RTC, pregunta de luces
  *   STATE_CLOCK_UPDATE     se acabo la sesion           STATE_SHOW_SCREEN       leer RTC, cerrar menus
  *   STATE_CLOCK_UPDATE     nada especial                STATE_IDLE              leer RTC, refrescar inicio
@@ -127,6 +137,7 @@ typedef enum {                                              /* LISTA DE ESTADOS 
     STATE_INTRUDER_ALARM,   /* 3 INTENTOS FALLIDOS */
     STATE_BUZZER_STEP,      /* AVANZA EL RITMO DEL BUZZER */
     STATE_TEMP_UPDATE,      /* PROMEDIO DEL LM35 */
+    STATE_LIGHT_CHECK,      /* LEE LA LDR (Y EN MODO AUTOMATICO PRENDE O APAGA LAS LUCES) */
     STATE_CLOCK_UPDATE,     /* CADA SEGUNDO: RELOJ, PREGUNTA DE LUCES Y FIN DE SESION */
     STATE_SHOW_SCREEN,      /* DIBUJA LA PANTALLA ACTUAL */
     STATE_SERIAL_COMMAND,   /* ATIENDE UN COMANDO DE LA TERMINAL */
@@ -143,6 +154,7 @@ typedef enum {                                              /* LISTA DE EVENTOS 
     EV_KEYPAD_TICK,         /* EL TIM9 AVISO: TOCA LEER UNA FILA DEL TECLADO */
     EV_BLINK_TICK,          /* EL TIM11 AVISO (250 ms) */
     EV_TEMP_READY,          /* EL DMA LLENO 50 MUESTRAS DEL LM35 */
+    EV_LIGHT_CHANGE,        /* LA LDR CAMBIO Y YA LLEVA 1 s QUIETA */
     EV_SECOND_TICK,         /* PASO 1 s (HAL_GetTick) */
     EV_MESSAGE_TIMEOUT      /* SE CUMPLIERON LOS 3 s DE UN MENSAJE */
 } Event_t;                                                  /* NOMBRE DEL TIPO */
@@ -163,7 +175,7 @@ typedef enum {                                              /* LISTA DE PANTALLA
 /* COMO SE MANEJAN LAS LUCES */
 typedef enum {                                              /* LISTA DE MODOS */
     LIGHTS_MANUAL,          /* SOLO CON EL MENU C */
-    LIGHTS_AUTO,            /* CON EL LDR (CUANDO SE CONECTE) */
+    LIGHTS_AUTO,            /* CON LA LDR: OSCURO = PRENDIDAS, CON LUZ = APAGADAS */
     LIGHTS_SCHEDULE         /* CON LA HORA DEL RTC: PREGUNTA A LAS 6 PM Y A LAS 6 AM */
 } LightsMode_t;                                             /* NOMBRE DEL TIPO */
 
@@ -192,8 +204,8 @@ static char last_key = KEYPAD_NO_KEY;                       /* ULTIMA TECLA QUE 
 static bool door_open[NUM_DOORS] = {false, false, false};  /* PRINCIPAL, HABITACION 1, HABITACION 2 */
 static bool window_open = false;                            /* LA VENTANA */
 static bool window_by_temp = false;                         /* true SI LA VENTANA LA ABRIO LA TEMPERATURA ALTA (PARA CERRARLA SOLA DESPUES) */
-static bool lights_on = false;                              /* LAS LUCES BLANCAS */
-static LightsMode_t lights_mode = LIGHTS_SCHEDULE;          /* POR AHORA POR HORARIO (EL LDR SE CONECTA DESPUES) */
+static bool lights_on[NUM_LIGHTS] = {false, false, false}; /* LUCES BLANCAS: SALA, HABITACION 1, HABITACION 2 */
+static LightsMode_t lights_mode = LIGHTS_SCHEDULE;          /* ARRANCA POR HORARIO (SE CAMBIA EN EL MENU C) */
 static bool question_turn_on = true;                        /* LA PREGUNTA ES "PRENDER" (true) O "APAGAR" (false) */
 static uint8_t last_question_hour = 0xFFU;                  /* HORA DE LA ULTIMA PREGUNTA (PARA NO REPETIRLA EN ESE MINUTO) */
 
@@ -224,7 +236,9 @@ static void     screen_draw(void);                          /* DIBUJA LA PANTALL
 static void     screen_draw_home(void);                     /* PANTALLA DE INICIO */
 static void     screen_draw_password(const char *title, const char *step); /* PANTALLA PARA ESCRIBIR UNA CLAVE */
 static void     buzzer_stop_if_idle(void);                  /* CALLA EL BUZZER SI YA NO HAY NINGUNA ALARMA */
-static void     lights_set(bool on);                        /* PRENDE O APAGA LAS LUCES (Y LO AVISA) */
+static void     lights_set(bool on);                        /* PRENDE O APAGA LAS TRES LUCES (Y LO AVISA) */
+static void     light_toggle(light_t light);                /* CAMBIA UNA LUZ: PRENDIDA <-> APAGADA (Y LO AVISA) */
+static uint8_t  lights_count(void);                         /* CUANTAS LUCES ESTAN PRENDIDAS (0 A 3) */
 static void     serial_command(const char *line);           /* ATIENDE "hora" Y "fecha" */
 static const char *open_text(bool open);                    /* "ABIE" O "CERR" */
 
@@ -233,7 +247,7 @@ static const char *open_text(bool open);                    /* "ABIE" O "CERR" *
  * app_init()
  * QUE HACE : Arranca todos los modulos de la casa y muestra la pantalla de inicio.
  * COMO     : UART, LCD, RTC, LEDs, buzzer (TIM11), teclado (TIM9), LM35 (ADC +
- *            DMA + TIM2) y sensor de llama (EXTI). Deja la FSM en
+ *            DMA + TIM2) y sensores de llama, lluvia y luz (EXTI). Deja la FSM en
  *            STATE_SHOW_SCREEN para que dibuje.
  * LA LLAMA : main(), una sola vez.
  * --------------------------------------------------------------------------- */
@@ -249,11 +263,11 @@ void app_init(void)                                         /* SE LLAMA UNA SOLA
     if (!rtc_init()) {                                       /* DS1307 EN EL MISMO BUS I2C */
         serial_send("AVISO: RTC NO RESPONDE\r\n");          /* AVISO Y SIGO (LA PANTALLA DIRA "SIN RTC") */
     }
-    leds_init();                                             /* RGB Y LEDS DE AFUERA, TODO APAGADO */
+    leds_init();                                             /* RGB, LEDS DE AFUERA Y LUCES BLANCAS, TODO APAGADO */
     alarm_init();                                            /* BUZZER APAGADO Y TIM11 CADA 250 ms */
     keypad_init();                                           /* FILAS Y COLUMNAS DEL TECLADO, TIM9 CADA 2 ms */
     lm35_init();                                             /* ADC1 (PA0) + DMA2 + TIM2 A 100 Hz */
-    sensors_init();                                          /* SENSOR DE LLAMA CON EXTI EN LOS DOS FLANCOS */
+    sensors_init();                                          /* LLAMA, LLUVIA Y LDR CON EXTI EN LOS DOS FLANCOS */
     typed_clear();                                           /* NADA ESCRITO */
     rtc_ok = rtc_read(&now);                                 /* PRIMERA LECTURA DEL RELOJ */
     second_start = HAL_GetTick();                            /* EMPIEZO A CONTAR LOS SEGUNDOS */
@@ -276,6 +290,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
     char key = KEYPAD_NO_KEY;               /* TECLA QUE DEVUELVE EL BARRIDO */
     bool flame_now = false;                 /* LO QUE LEE EL SENSOR DE LLAMA */
     bool rain_now = false;                  /* LO QUE LEE EL SENSOR DE LLUVIA */
+    bool dark_now = false;                  /* LO QUE LEE LA LDR (true = OSCURO) */
     char line[LCD_COLS + 1U];               /* TEXTO DE UNA FILA DE LA LCD */
 
     /* SAFEGUARD: VALIDA EL ESTADO ANTES DE USARLO, SI ESTA FUERA DE RANGO SE RECUPERA CON STATE_ERROR */
@@ -298,6 +313,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
         case EV_KEYPAD_TICK:     current_state = STATE_KEYPAD_SCAN;    break; /* TOCA LEER UNA FILA */
         case EV_BLINK_TICK:      current_state = STATE_BUZZER_STEP;    break; /* RITMO DEL BUZZER */
         case EV_TEMP_READY:      current_state = STATE_TEMP_UPDATE;    break; /* TEMPERATURA NUEVA */
+        case EV_LIGHT_CHANGE:    current_state = STATE_LIGHT_CHECK;    break; /* LA LUZ DE AFUERA CAMBIO */
         case EV_SECOND_TICK:     current_state = STATE_CLOCK_UPDATE;   break; /* PASO UN SEGUNDO */
         case EV_MESSAGE_TIMEOUT: current_state = STATE_SHOW_SCREEN;    break; /* SE ACABO EL MENSAJE: REDIBUJO */
         case EV_NONE:                                                         /* NO PASO NADA */
@@ -543,6 +559,23 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
         state_entry_flag = 1U;                              /* AL LLEGAR, SU [ENTER] CORRE UNA VEZ */
         break;
 
+    /* ---------- LUZ DE AFUERA (LDR) ---------- */
+    case STATE_LIGHT_CHECK: /* LEER LA LDR */
+        state_entry_flag = 0U;                              /* [ENTER] YA CORRIO */
+        dark_now = sensors_is_dark();                       /* PB10 = 1 -> OSCURO */
+        serial_send(dark_now ? "AFUERA: OSCURO\r\n" : "AFUERA: HAY LUZ\r\n"); /* AVISO (SIEMPRE, PARA VER QUE LA LDR FUNCIONA) */
+        if ((lights_mode == LIGHTS_AUTO) && (lights_count() != (dark_now ? (uint8_t)NUM_LIGHTS : 0U))) { /* AUTOMATICO Y NO ESTAN TODAS COMO DEBEN? */
+            lights_set(dark_now);                           /* OSCURO = PRENDO, LUZ = APAGO */
+        }
+        if ((screen == SCREEN_MENU_LIGHTS) && (!message_active) && (!fire_on)) { /* ESTOY VIENDO EL MENU C? */
+            current_state = STATE_SHOW_SCREEN;              /* LO REDIBUJO PARA QUE SE VEA EL CAMBIO */
+        }
+        else {                                              /* EN EL INICIO SE VE SOLO (SE REFRESCA CADA SEGUNDO) */
+            current_state = STATE_IDLE;                     /* VUELVO A ESPERAR */
+        }
+        state_entry_flag = 1U;                              /* AL LLEGAR, SU [ENTER] CORRE UNA VEZ */
+        break;
+
     /* ---------- CADA SEGUNDO ---------- */
     case STATE_CLOCK_UPDATE: /* RELOJ, PREGUNTA DE LUCES Y FIN DE SESION */
         state_entry_flag = 0U;                              /* [ENTER] YA CORRIO */
@@ -623,7 +656,7 @@ void app_loop(void)                                         /* SE LLAMA EN CADA 
  * get_next_event()
  * QUE HACE : Revisa las banderas y los tiempos y devuelve A LO SUMO un evento.
  * COMO     : En orden de importancia: fuego, lluvia, terminal, teclado, buzzer,
- *            temperatura, segundo y fin de mensaje.
+ *            temperatura, luz de afuera, segundo y fin de mensaje.
  * LA LLAMA : STATE_IDLE en app_loop().
  * --------------------------------------------------------------------------- */
 static Event_t get_next_event(void)                         /* CONVIERTE BANDERAS EN UN EVENTO */
@@ -646,11 +679,14 @@ static Event_t get_next_event(void)                         /* CONVIERTE BANDERA
     if (lm35_take_ready()) {                                 /* 6. EL DMA LLENO 50 MUESTRAS (CADA 0.5 s) */
         return EV_TEMP_READY;
     }
-    if ((HAL_GetTick() - second_start) >= T_SECOND_MS) {     /* 7. PASO UN SEGUNDO */
+    if (sensors_take_light_change()) {                       /* 7. LA LDR CAMBIO Y YA LLEVA 1 s QUIETA */
+        return EV_LIGHT_CHANGE;
+    }
+    if ((HAL_GetTick() - second_start) >= T_SECOND_MS) {     /* 8. PASO UN SEGUNDO */
         second_start += T_SECOND_MS;                         /* EL SIGUIENTE SEGUNDO EMPIEZA AQUI */
         return EV_SECOND_TICK;
     }
-    if (message_active && ((HAL_GetTick() - message_start) >= T_MESSAGE_MS)) { /* 8. YA PASARON LOS 3 s DEL MENSAJE */
+    if (message_active && ((HAL_GetTick() - message_start) >= T_MESSAGE_MS)) { /* 9. YA PASARON LOS 3 s DEL MENSAJE */
         message_active = false;                              /* EL MENSAJE SE ACABO */
         return EV_MESSAGE_TIMEOUT;
     }
@@ -744,20 +780,21 @@ static State_t key_handle(char key)                         /* LA TECLA SEGUN LA
         }
         return STATE_SHOW_SCREEN;                            /* REDIBUJO */
 
-    case SCREEN_MENU_LIGHTS: /* C: 1 PRENDE, 2 APAGA (MANUAL), 3 AUTOMATICO, 4 HORARIO */
-        if (key == '1') {                                    /* PRENDER A MANO */
-            lights_mode = LIGHTS_MANUAL;                     /* PASA A MANUAL */
-            lights_set(true);
+    case SCREEN_MENU_LIGHTS: /* C: 1-3 UNA LUZ, 4 TODAS (MANUAL), 5 AUTOMATICO, 6 HORARIO */
+        if ((key >= '1') && (key <= '3')) {                  /* 1 = SALA, 2 = HABITACION 1, 3 = HABITACION 2 */
+            lights_mode = LIGHTS_MANUAL;                     /* A MANO: PASA A MANUAL */
+            light_toggle((light_t)(key - '1'));              /* '1' -> 0 (SALA), '2' -> 1, '3' -> 2: LA CAMBIO */
         }
-        else if (key == '2') {                               /* APAGAR A MANO */
+        else if (key == '4') {                               /* TODAS */
             lights_mode = LIGHTS_MANUAL;
-            lights_set(false);
+            lights_set(lights_count() < (uint8_t)NUM_LIGHTS); /* SI FALTA ALGUNA, PRENDO TODAS; SI ESTAN TODAS, LAS APAGO */
         }
-        else if (key == '3') {                               /* AUTOMATICO CON EL LDR */
+        else if (key == '5') {                               /* AUTOMATICO CON LA LDR */
             lights_mode = LIGHTS_AUTO;
             serial_send("LUCES: MODO AUTOMATICO (LDR)\r\n");
+            lights_set(sensors_is_dark());                   /* DE UNA VEZ LAS PONGO COMO DICE LA LDR: OSCURO = PRENDIDAS */
         }
-        else if (key == '4') {                               /* POR HORARIO CON EL RTC */
+        else if (key == '6') {                               /* POR HORARIO CON EL RTC */
             lights_mode = LIGHTS_SCHEDULE;
             serial_send("LUCES: MODO HORARIO (6 PM / 6 AM)\r\n");
         }
@@ -870,15 +907,55 @@ static void typed_clear(void)                               /* BORRA LO ESCRITO 
 /* ================= CASA ================= */
 /* ---------------------------------------------------------------------------
  * lights_set()
- * QUE HACE : Prende o apaga las luces blancas.
- * COMO     : Por ahora solo guarda el estado y lo avisa; cuando se conecten los
- *            LEDs blancos (PB6 con el 2N2222) aqui se escribe el pin.
- * LA LLAMA : key_handle() (menu C y pregunta del horario).
+ * QUE HACE : Prende o apaga las tres luces blancas a la vez.
+ * COMO     : Guarda el estado de cada una, escribe los tres pines (PB6, PA11,
+ *            PA12: cada 2N2222 prende su LED) y lo avisa por la terminal.
+ * LA LLAMA : key_handle() (menu C "todas", modo automatico y pregunta del
+ *            horario) y STATE_LIGHT_CHECK (modo automatico).
  * --------------------------------------------------------------------------- */
-static void lights_set(bool on)                             /* LUCES */
+static void lights_set(bool on)                             /* LAS TRES LUCES */
 {
-    lights_on = on;                                         /* GUARDO EL ESTADO */
-    serial_send(on ? "LUCES PRENDIDAS\r\n" : "LUCES APAGADAS\r\n"); /* AVISO */
+    for (uint8_t i = 0U; i < (uint8_t)NUM_LIGHTS; i++) {    /* SALA, HABITACION 1, HABITACION 2 */
+        lights_on[i] = on;                                  /* GUARDO EL ESTADO DE CADA UNA */
+    }
+    leds_white_set(on);                                     /* LOS TRES PINES EN 1 (PRENDIDAS) O EN 0 (APAGADAS) */
+    serial_send(on ? "LUCES PRENDIDAS (TODAS)\r\n" : "LUCES APAGADAS (TODAS)\r\n"); /* AVISO */
+}
+
+/* ---------------------------------------------------------------------------
+ * light_toggle()
+ * QUE HACE : Cambia una sola luz: si estaba prendida la apaga y al reves.
+ * COMO     : Invierte su estado, escribe su pin con leds_light_set() y avisa
+ *            cual fue por la terminal.
+ * LA LLAMA : key_handle() (menu C, teclas 1, 2 y 3).
+ * --------------------------------------------------------------------------- */
+static void light_toggle(light_t light)                     /* UNA LUZ */
+{
+    static const char * const light_name[NUM_LIGHTS] = {"SALA", "HABITACION 1", "HABITACION 2"}; /* NOMBRES PARA LA TERMINAL */
+    char msg[40];                                           /* TEXTO DEL AVISO */
+
+    lights_on[light] = !lights_on[light];                   /* PRENDIDA <-> APAGADA */
+    leds_light_set(light, lights_on[light]);                /* ESCRIBO SU PIN (SU 2N2222 PRENDE O APAGA EL LED) */
+    (void)snprintf(msg, sizeof msg, "LUZ %s: %s\r\n", light_name[light], lights_on[light] ? "PRENDIDA" : "APAGADA");
+    serial_send(msg);                                       /* EJ: "LUZ SALA: PRENDIDA" */
+}
+
+/* ---------------------------------------------------------------------------
+ * lights_count()
+ * QUE HACE : Cuenta cuantas luces estan prendidas.
+ * COMO     : Recorre el arreglo lights_on[].
+ * LA LLAMA : Menu C (tecla 4), STATE_LIGHT_CHECK y las pantallas.
+ * DEVUELVE : 0, 1, 2 o 3.
+ * --------------------------------------------------------------------------- */
+static uint8_t lights_count(void)                           /* CUANTAS PRENDIDAS */
+{
+    uint8_t count = 0U;                                     /* EMPIEZO EN 0 */
+    for (uint8_t i = 0U; i < (uint8_t)NUM_LIGHTS; i++) {    /* LAS TRES LUCES */
+        if (lights_on[i]) {                                 /* ESTA PRENDIDA? */
+            count++;                                        /* UNA MAS */
+        }
+    }
+    return count;                                           /* RESULTADO */
 }
 
 /* ---------------------------------------------------------------------------
@@ -965,13 +1042,17 @@ static void screen_draw(void)                               /* DIBUJA LA PANTALL
         break;
 
     case SCREEN_MENU_LIGHTS:                                /* MENU C */
-        lcd_write_line(0U, "C: LUCES     *=SALIR");
-        (void)snprintf(line, sizeof line, "%s MODO:%s", lights_on ? "ON: " : "OFF:",
+        (void)snprintf(line, sizeof line, "C:LUZ %-7s *SALIR",
                        (lights_mode == LIGHTS_AUTO) ? "AUTO" :
-                       (lights_mode == LIGHTS_SCHEDULE) ? "HORARIO" : "MANUAL");
-        lcd_write_line(1U, line);
-        lcd_write_line(2U, "1=PRENDER 2=APAGAR");
-        lcd_write_line(3U, "3=AUTO 4=HORARIO");
+                       (lights_mode == LIGHTS_SCHEDULE) ? "HORARIO" : "MANUAL"); /* EJ: "C:LUZ MANUAL  *SALIR" */
+        lcd_write_line(0U, line);                           /* FILA 0: MODO ACTUAL */
+        (void)snprintf(line, sizeof line, "S:%-3s H1:%-3s H2:%-3s",
+                       lights_on[LIGHT_LIVING] ? "ON" : "OFF",
+                       lights_on[LIGHT_ROOM1] ? "ON" : "OFF",
+                       lights_on[LIGHT_ROOM2] ? "ON" : "OFF");  /* EJ: "S:ON  H1:OFF H2:OFF" */
+        lcd_write_line(1U, line);                           /* FILA 1: COMO ESTA CADA LUZ */
+        lcd_write_line(2U, "1=SALA 2=HAB1 3=HAB2");         /* FILA 2: UNA POR UNA */
+        lcd_write_line(3U, "4=TODAS 5=AUTO 6=HOR");         /* FILA 3: TODAS Y MODOS */
         break;
 
     case SCREEN_QUESTION:                                   /* PREGUNTA DEL HORARIO */
@@ -1011,15 +1092,15 @@ static void screen_draw_home(void)                          /* PANTALLA DE INICI
     }
 
     if (!temp_valid) {                                      /* TODAVIA NO HAY TEMPERATURA? */
-        (void)snprintf(line, sizeof line, "TEMP:----   LUZ:%s", lights_on ? "ON" : "OFF");
+        (void)snprintf(line, sizeof line, "TEMP:----   LUZ:%u/3", (unsigned int)lights_count()); /* LUCES PRENDIDAS DE 3 */
     }
     else if (temp_high) {                                   /* TEMPERATURA ALTA: LO MARCO */
-        (void)snprintf(line, sizeof line, "T:%ld.%ldC ALTA LUZ:%s",
-                       (long)(temp_x10 / 10), (long)(temp_x10 % 10), lights_on ? "ON" : "OFF"); /* EJ: "T:31.2C ALTA LUZ:OFF" */
+        (void)snprintf(line, sizeof line, "T:%ld.%ldC ALTA LUZ:%u/3",
+                       (long)(temp_x10 / 10), (long)(temp_x10 % 10), (unsigned int)lights_count()); /* EJ: "T:31.2C ALTA LUZ:1/3" */
     }
     else {                                                  /* TEMPERATURA NORMAL */
-        (void)snprintf(line, sizeof line, "TEMP:%ld.%ldC  LUZ:%s",
-                       (long)(temp_x10 / 10), (long)(temp_x10 % 10), lights_on ? "ON" : "OFF"); /* EJ: "TEMP:27.7C  LUZ:OFF" */
+        (void)snprintf(line, sizeof line, "TEMP:%ld.%ldC  LUZ:%u/3",
+                       (long)(temp_x10 / 10), (long)(temp_x10 % 10), (unsigned int)lights_count()); /* EJ: "TEMP:27.7C  LUZ:1/3" (PRENDIDAS DE 3) */
     }
     lcd_write_line(1U, line);                               /* FILA 1: TEMPERATURA Y LUCES */
 

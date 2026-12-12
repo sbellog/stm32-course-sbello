@@ -17,20 +17,21 @@
    el ojo ve la mezcla:
        rojo + verde = amarillo        rojo + azul = magenta
 
-   LUCES BLANCAS (PB6): son varios LEDs (sala y habitaciones) y juntos piden
-   mas corriente de la que un pin puede dar con seguridad, asi que el pin solo
-   mueve la base de un transistor 2N2222 que hace de interruptor, igual que
-   con el buzzer:
-       +5 V --[150]--|>|--+
-       +5 V --[150]--|>|--+--- colector          PB6 --[1 k]--- base
-       +5 V --[150]--|>|--+                      emisor ------- GND
-   Cada LED blanco lleva su propia resistencia de 150 ohm (prende con unos
-   3 V: (5 - 3) / 150 = 13 mA cada uno). PB6 en 1 = transistor conduce =
-   luces prendidas; PB6 en 0 = apagadas.
+   LUCES BLANCAS: una por espacio, y cada una con su propio transistor 2N2222
+   que hace de interruptor (igual que con el buzzer), para poder prenderlas
+   por separado:
+       +5 V --[150]--|>|--- colector         PIN --[1 k]--- base
+                                             emisor ------- GND
+       sala = PB6, habitacion 1 = PA11, habitacion 2 = PA12.
+   El LED blanco prende con unos 3 V, asi que se alimenta de 5 V (con 3,3 V
+   alumbraria muy poco): (5 - 3) / 150 = 13 mA. El pin solo mueve la base;
+   la corriente del LED sale del riel de 5 V. PIN en 1 = transistor conduce =
+   luz prendida; PIN en 0 = apagada.
 
  PERIFERICOS Y REGISTROS
-   RCC_AHB1ENR : GPIOCEN y GPIOBEN.
-   GPIOC_MODER (PC6, PC7, PC8, PC10, PC11 = 01 salida) y GPIOB_MODER (PB6 = 01),
+   RCC_AHB1ENR : GPIOCEN, GPIOBEN y GPIOAEN.
+   GPIOC_MODER (PC6, PC7, PC8, PC10, PC11 = 01 salida), GPIOB_MODER (PB6 = 01)
+   y GPIOA_MODER (PA11, PA12 = 01),
    OTYPER (0 = push-pull), BSRR (prender y apagar sin tocar los demas pines).
  ==============================================================================
 */
@@ -43,15 +44,16 @@
 #define LED_RGB_B       GPIO_PIN_6                           /* PC6: AZUL DEL RGB (CON 1 kOHM) */
 #define LED_FIRE        GPIO_PIN_10                          /* PC10: LED ROJO DE INCENDIO */
 #define LED_RAIN        GPIO_PIN_11                          /* PC11: LED AZUL DE LLUVIA */
-#define WHITE_PORT      GPIOB                                /* LAS LUCES BLANCAS ESTAN EN EL PUERTO B */
-#define WHITE_PIN       GPIO_PIN_6                           /* PB6 (D10, CN10 PIN 17): BASE DEL 2N2222 CON 1 kOHM */
+/* LUCES BLANCAS: PUERTO Y PIN DE CADA UNA (EN EL ORDEN DE light_t) */
+static GPIO_TypeDef * const light_port[NUM_LIGHTS] = {GPIOB, GPIOA, GPIOA};                       /* SALA, HAB 1, HAB 2 */
+static const uint16_t light_pin[NUM_LIGHTS] = {GPIO_PIN_6, GPIO_PIN_11, GPIO_PIN_12};             /* PB6 (CN10 17), PA11 (CN10 14), PA12 (CN10 12) */
 
 /* ================= CONFIGURACION ================= */
 /* ---------------------------------------------------------------------------
  * leds_init()
- * QUE HACE : Deja los 6 pines de LEDs como salidas, todo apagado.
- * COMO     : Prende los relojes de GPIOC y GPIOB, pone los pines en 0 y luego
- *            como salidas push-pull.
+ * QUE HACE : Deja los 8 pines de LEDs como salidas, todo apagado.
+ * COMO     : Prende los relojes de GPIOC, GPIOB y GPIOA, pone los pines en 0 y
+ *            luego como salidas push-pull.
  * LA LLAMA : app_init(), una sola vez.
  * --------------------------------------------------------------------------- */
 void leds_init(void)                                        /* CONFIGURA LOS LEDS */
@@ -67,10 +69,13 @@ void leds_init(void)                                        /* CONFIGURA LOS LED
     gpio.Speed = GPIO_SPEED_FREQ_LOW;                        /* GPIOC_OSPEEDR = 00: VELOCIDAD BAJA, PARA UN LED SOBRA */
     HAL_GPIO_Init(LEDS_PORT, &gpio);                         /* LA HAL ESCRIBE LOS REGISTROS DEL PUERTO C */
 
-    __HAL_RCC_GPIOB_CLK_ENABLE();                            /* RCC_AHB1ENR, BIT GPIOBEN = 1: PUERTO B (LUCES BLANCAS) */
-    HAL_GPIO_WritePin(WHITE_PORT, WHITE_PIN, GPIO_PIN_RESET); /* GPIOB_BSRR: PB6 EN 0 = LUCES APAGADAS */
-    gpio.Pin   = WHITE_PIN;                                  /* PB6 CON LA MISMA CONFIGURACION (SALIDA PUSH-PULL, VELOCIDAD BAJA) */
-    HAL_GPIO_Init(WHITE_PORT, &gpio);                        /* LA HAL ESCRIBE LOS REGISTROS DEL PUERTO B */
+    __HAL_RCC_GPIOB_CLK_ENABLE();                            /* RCC_AHB1ENR, BIT GPIOBEN = 1: PUERTO B (LUZ DE LA SALA) */
+    __HAL_RCC_GPIOA_CLK_ENABLE();                            /* RCC_AHB1ENR, BIT GPIOAEN = 1: PUERTO A (LUCES DE LAS HABITACIONES) */
+    for (uint8_t i = 0U; i < (uint8_t)NUM_LIGHTS; i++) {     /* LAS TRES LUCES, UNA POR UNA */
+        HAL_GPIO_WritePin(light_port[i], light_pin[i], GPIO_PIN_RESET); /* BSRR: EN 0 = APAGADA */
+        gpio.Pin = light_pin[i];                             /* MISMA CONFIGURACION (SALIDA PUSH-PULL, VELOCIDAD BAJA) */
+        HAL_GPIO_Init(light_port[i], &gpio);                 /* LA HAL ESCRIBE LOS REGISTROS DE SU PUERTO */
+    }
 }
 
 /* ================= LEDS DE AFUERA ================= */
@@ -126,12 +131,29 @@ void leds_rgb_set(rgb_color_t color)                        /* COLOR DEL RGB */
 
 /* ================= LUCES BLANCAS DE ADENTRO ================= */
 /* ---------------------------------------------------------------------------
- * leds_white_set()
- * QUE HACE : Prende o apaga las luces blancas de la sala y las habitaciones.
- * COMO     : Escribe PB6 (GPIOB_BSRR); el 2N2222 conduce cuando PB6 = 1.
- * LA LLAMA : app.c (por la LDR, el menu de luces o el horario).
+ * leds_light_set()
+ * QUE HACE : Prende o apaga UNA luz blanca (sala, habitacion 1 o habitacion 2).
+ * COMO     : Busca su puerto y su pin en las tablas y lo escribe (BSRR); su
+ *            2N2222 conduce cuando el pin esta en 1.
+ * LA LLAMA : app.c (menu de luces) y leds_white_set().
  * --------------------------------------------------------------------------- */
-void leds_white_set(bool on)                                /* LUCES DE ADENTRO */
+void leds_light_set(light_t light, bool on)                 /* UNA LUZ */
 {
-    HAL_GPIO_WritePin(WHITE_PORT, WHITE_PIN, on ? GPIO_PIN_SET : GPIO_PIN_RESET);  /* PB6 = 1 PRENDIDAS, 0 APAGADAS */
+    if (light >= NUM_LIGHTS) {                               /* NUMERO DE LUZ INVALIDO? */
+        return;                                              /* NO HAGO NADA */
+    }
+    HAL_GPIO_WritePin(light_port[light], light_pin[light], on ? GPIO_PIN_SET : GPIO_PIN_RESET); /* 1 = PRENDIDA, 0 = APAGADA */
+}
+
+/* ---------------------------------------------------------------------------
+ * leds_white_set()
+ * QUE HACE : Prende o apaga las tres luces blancas a la vez.
+ * COMO     : Llama leds_light_set() con cada una.
+ * LA LLAMA : app.c (por la LDR, el horario o "todas" en el menu de luces).
+ * --------------------------------------------------------------------------- */
+void leds_white_set(bool on)                                /* TODAS LAS LUCES */
+{
+    for (uint8_t i = 0U; i < (uint8_t)NUM_LIGHTS; i++) {     /* SALA, HABITACION 1, HABITACION 2 */
+        leds_light_set((light_t)i, on);                      /* PRENDO O APAGO CADA UNA */
+    }
 }
