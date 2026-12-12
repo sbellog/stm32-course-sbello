@@ -60,9 +60,9 @@ target_sources(${PROJECT_NAME} PRIVATE
 
 # ---- Selector de aplicacion ---------------------------------------------------
 # Un main.c fijo, varias aplicaciones: APP decide cual app.c se compila.
-# PRUEBAS UNA POR UNA: scan -> lcd -> rtc -> teclado -> temperatura -> llama -> lluvia -> luz, Y EL PROGRAMA COMPLETO: casa.
+# PRUEBAS UNA POR UNA: scan -> lcd -> rtc -> teclado -> temperatura -> llama -> lluvia -> luz -> servo, Y EL PROGRAMA COMPLETO: casa.
 set(APP "llama" CACHE STRING "Application to build")
-set_property(CACHE APP PROPERTY STRINGS scan lcd rtc teclado temperatura llama lluvia luz casa)
+set_property(CACHE APP PROPERTY STRINGS scan lcd rtc teclado temperatura llama lluvia luz servo casa)
 
 set(APP_DIR_scan     ${CMAKE_SOURCE_DIR}/Core/app_0_scan)
 set(APP_DIR_lcd      ${CMAKE_SOURCE_DIR}/Core/app_1_lcd)
@@ -72,6 +72,7 @@ set(APP_DIR_temperatura ${CMAKE_SOURCE_DIR}/Core/app_4_temperatura)
 set(APP_DIR_llama    ${CMAKE_SOURCE_DIR}/Core/app_5_llama)
 set(APP_DIR_lluvia   ${CMAKE_SOURCE_DIR}/Core/app_6_lluvia)
 set(APP_DIR_luz      ${CMAKE_SOURCE_DIR}/Core/app_7_luz)
+set(APP_DIR_servo    ${CMAKE_SOURCE_DIR}/Core/app_8_servo)
 set(APP_DIR_casa     ${CMAKE_SOURCE_DIR}/Core/app_9_casa)
 
 if(NOT DEFINED APP_DIR_${APP})
@@ -98,6 +99,7 @@ target_sources(${PROJECT_NAME} PRIVATE
   ${CMAKE_SOURCE_DIR}/Core/common/sensors.c
   ${CMAKE_SOURCE_DIR}/Core/common/alarm.c
   ${CMAKE_SOURCE_DIR}/Core/common/leds.c
+  ${CMAKE_SOURCE_DIR}/Core/common/servo.c
 )
 
 # Add include directories

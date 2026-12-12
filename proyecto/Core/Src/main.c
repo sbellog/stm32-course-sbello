@@ -59,6 +59,10 @@
    PB6  -> base del 2N2222 luz de la sala  (salida digital, con 1 kohm, CN10 pin 17)
    PA11 -> base del 2N2222 luz habitacion 1 (salida digital, con 1 kohm, CN10 pin 14)
    PA12 -> base del 2N2222 luz habitacion 2 (salida digital, con 1 kohm, CN10 pin 12)
+   PA6  -> senal del servo 1, puerta principal  (TIM3_CH1, AF2, con 220 ohm)
+   PA7  -> senal del servo 2, puerta hab. 1     (TIM3_CH2, AF2, con 220 ohm)
+   PB0  -> senal del servo 3, puerta hab. 2     (TIM3_CH3, AF2, con 220 ohm)
+   PC9  -> senal del servo 4, ventana           (TIM3_CH4, AF2, con 220 ohm)
    PA8  -> base del 2N2222 del buzzer      (salida digital, con 1 kohm)
    PC10 -> LED rojo de incendio            (salida digital)
    PC11 -> LED azul de lluvia              (salida digital)
@@ -74,6 +78,8 @@
    TIM10 (16 bits): heartbeat. Interrupcion cada 250 ms para cambiar el LD2.
    TIM9  (16 bits): barrido del teclado. Interrupcion cada 2 ms.
    TIM11 (16 bits): ritmo del buzzer y del LED de incendio. Cada 250 ms.
+   TIM3  (16 bits): PWM de 50 Hz para los 4 servos (un canal por servo, sin
+                    interrupcion). 1 cuenta = 1 us, periodo = 20 ms.
    TIM2  (32 bits): dispara el ADC 100 veces por segundo (senal TRGO, sin
                     interrupcion). El DMA2 guarda las muestras del LM35.
    SysTick (1 ms) : base de tiempo de la HAL (HAL_GetTick) para los tiempos
@@ -88,9 +94,9 @@
      Core/Src     : main.c, vectores de interrupcion (stm32f4xx_it.c) y
                     arranque del micro.
      common/      : un archivo por periferico (i2c_bus, lcd, rtc, keypad,
-                    lm35, sensors, alarm, leds, serial, heartbeat, system). Aqui esta el COMO se maneja
+                    lm35, sensors, alarm, leds, servo, serial, heartbeat, system). Aqui esta el COMO se maneja
                     cada modulo.
-     app_0_scan ... app_7_luz: etapas de prueba de cada componente.
+     app_0_scan ... app_8_servo: etapas de prueba de cada componente.
      app_9_casa   : el programa completo de la casa. Cada una tiene su app.c
                     y se escoge cual se compila con la variable APP en CMake.
  - Las interrupciones solo levantan banderas. La maquina de estados (FSM) de
